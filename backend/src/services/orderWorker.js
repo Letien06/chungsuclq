@@ -17,6 +17,10 @@ async function processNextQueuedOrder() {
   if (running) return;
   running = true;
   try {
+    const stops = await getFirestore().collection('orders').where('status', '==', 'stopping')
+      .orderBy('createdAt', 'asc').limit(5).get();
+    const stopping = stops.docs.find(doc => !(doc.data().processingLeaseUntil > Date.now()));
+    if (stopping) console.log('[Worker] Stop result:', await processOrder(stopping.id));
     const doc = await findNextOrder();
     if (doc) {
       console.log(`[Worker] Processing ${doc.data().status} order ${doc.id}`);

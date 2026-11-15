@@ -7,7 +7,8 @@ const formatTickets = (tickets) => tickets.toLocaleString('vi-VN');
 
 function Modk8OrderCard({ order, busy, onUpdate, onNotice }) {
   const [tickets, setTickets] = useState('');
-  const started = order.status === 'provider_processing';
+  const stopping = order.status === 'provider_stopping';
+  const started = order.status === 'provider_processing' || stopping;
 
   async function copyCode() {
     try {
@@ -22,23 +23,24 @@ function Modk8OrderCard({ order, busy, onUpdate, onNotice }) {
     <article className={styles.settingsCard}>
       <div className={styles.settingsCardHeader}>
         <h3 className={styles.pkgName}>{order.packageName}</h3>
-        <span className={styles.statusBadge}>{started ? 'Đang xử lý' : 'Chờ gửi'}</span>
+        <span className={styles.statusBadge}>{stopping ? 'Chờ chốt dừng' : started ? 'Đang xử lý' : 'Chờ gửi'}</span>
       </div>
       <div className={styles.modk8Details}>
         <div className={styles.timeCell}>Đơn #{order.id}</div>
         <div>Mã mời <code className={styles.code}>{order.code}</code></div>
         <div>Đã có <strong>{formatTickets(order.done)}/{formatTickets(order.target)}</strong> vé · Còn thiếu <strong>{formatTickets(order.remaining)}</strong> vé</div>
-        <div>Gói gợi ý <strong>{order.suggestion}</strong></div>
+        {!stopping && <div>Gói gợi ý <strong>{order.suggestion}</strong></div>}
       </div>
       {started ? (
         <>
           <div className={styles.modk8Actions}>
-            <button className={styles.refreshBtn} type="button" onClick={copyCode} disabled={!order.code}>Sao chép mã mời</button>
+            {!stopping && <button className={styles.refreshBtn} type="button" onClick={copyCode} disabled={!order.code}>Sao chép mã mời</button>}
             <a className={`${styles.refreshBtn} ${styles.modk8Link}`} href={MODK8_URL} target="_blank" rel="noopener noreferrer">Mở MODK8</a>
           </div>
+          {stopping && <p className={styles.settingsHint}>Đối chiếu lượt đã gửi bên MODK8 rồi nhập tổng số vé thực nhận để chốt dừng. Nhập 0 nếu chưa gửi mã.</p>}
           <form onSubmit={event => {
             event.preventDefault();
-            if (!busy && tickets !== '') onUpdate(order.id, { action: 'progress', tickets: Number(tickets) });
+            if (!busy && tickets !== '') onUpdate(order.id, { action: stopping ? 'finish_stop' : 'progress', tickets: Number(tickets) });
           }}>
             <div className={styles.settingsRow}>
               <label htmlFor={`modk8-tickets-${order.id}`}>Tổng vé MODK8 đã trả</label>
@@ -46,7 +48,7 @@ function Modk8OrderCard({ order, busy, onUpdate, onNotice }) {
                 step="1" required value={tickets} placeholder={String(order.deliveredTickets)}
                 onChange={event => setTickets(event.target.value)} disabled={busy} />
             </div>
-            <button type="submit" className={styles.actionBtn} disabled={busy || tickets === ''}>Ghi nhận tiến độ</button>
+            <button type="submit" className={styles.actionBtn} disabled={busy || tickets === ''}>{stopping ? 'Chốt dừng' : 'Ghi nhận tiến độ'}</button>
           </form>
         </>
       ) : (
@@ -92,7 +94,9 @@ export function Modk8Orders() {
     try {
       const { order } = await updateModk8Order(id, changes);
       const completed = order.status === 'completed';
-      setOrders(previous => completed ? previous.filter(item => item.id !== id) : previous.map(item => item.id === id ? order : item));
+      const stopped = order.status === 'stopped';
+      setOrders(previous => completed || stopped ? previous.filter(item => item.id !== id) : previous.map(item => item.id === id ? order : item));
+      if (stopped) setNotice('Đã ghi nhận số vé và dừng đơn.');
       if (changes.action === 'progress') setNotice(completed ? 'Đã giao đủ vé và hoàn thành đơn.' : 'Đã cập nhật số vé cho khách.');
     } catch (failure) {
       setError(failure.message);

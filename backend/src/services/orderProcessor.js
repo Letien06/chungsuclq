@@ -1,13 +1,16 @@
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { randomUUID } = require('node:crypto');
 const qvtool = require('./qvtool');
 const accountPool = require('./accountPool');
 const config = require('../config');
 const { usesModk8Fallback } = require('./packageCatalog');
 const { handOffToModk8 } = require('./modk8Handoff');
 const { normalizeChungSucCode } = require('./chungSucCode');
+const { stoppedOrderFields } = require('./orderStop');
 
 const LOCAL_BATCH_SIZE = 20;
 const asNumber = (value, fallback = 0) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : fallback; };
+const LEASE_MS = Math.max(0, asNumber(config.qvtool.resultTimeout, 540000)) + 120000;
 const isDeadReason = (reason) => /dead|invalid|banned|disabled|exhaust|h(?:ế|e)t\s*l(?:ư|u)ợt/i.test(String(reason || ''));
 const isTemporaryReason = (reason) => /transport|timeout|network|server[_ -]?rejected|credit|rate|busy|temporar|unavailable|429|5\d\d/i.test(String(reason || ''));
 
@@ -32,18 +35,47 @@ async function writeBatchLogs(db, orderId, batchNumber, phase, result) {
   await batch.commit();
 }
 
-async function claimOrder(db, orderRef) {
-  return db.runTransaction(async (transaction) => {
-    const snap = await transaction.get(orderRef);
-    if (!snap.exists) return null;
-    const data = snap.data();
+async function claimOrder(db, orderRef, leaseId) {
+  return db.runTransaction(async tx => {
+    const data = (await tx.get(orderRef)).data();
+    if (!data || data.processingLeaseUntil > Date.now()) return null;
     if (data.paymentMethod && data.paymentStatus !== 'paid') return null;
-    const target = asNumber(data.biTarget);
-    const resumablePartial = data.status === 'partial' && asNumber(data.biDone) < target;
-    const pendingBatch = data.status === 'processing' && data.qvtoolBatchPending === true;
+    const resumablePartial = data.status === 'partial' && asNumber(data.biDone) < asNumber(data.biTarget);
+    const pendingBatch = ['processing', 'stopping'].includes(data.status) && data.qvtoolBatchPending === true && data.qvtoolBatchId;
+    if (data.status === 'stopping' && !pendingBatch) {
+      tx.update(orderRef, {
+        ...stoppedOrderFields(), qvtoolBatchStarting: false, qvtoolBatchPending: false,
+        ...(data.qvtoolBatchStarting || data.qvtoolBatchPending ? { stopUnconfirmed: true } : {}),
+      });
+      return null;
+    }
     if (data.status !== 'queued' && !resumablePartial && !pendingBatch) return null;
-    transaction.update(orderRef, { status: 'processing', processingStartedAt: FieldValue.serverTimestamp() });
-    return { ...data, status: 'processing' };
+    const status = data.status === 'stopping' ? 'stopping' : 'processing';
+    tx.update(orderRef, {
+      status, processingLeaseId: leaseId, processingLeaseUntil: Date.now() + LEASE_MS,
+      ...(status === 'processing' && { processingStartedAt: FieldValue.serverTimestamp() }),
+    });
+    return { ...data, status };
+  });
+}
+
+async function saveProgress(db, orderRef, leaseId, patch, { reserveBatch = false, uncertainSubmission = false } = {}) {
+  return db.runTransaction(async tx => {
+    const order = (await tx.get(orderRef)).data();
+    if (order?.processingLeaseId !== leaseId || !['processing', 'stopping'].includes(order.status)) return null;
+    if (reserveBatch && (order.status !== 'processing' || order.qvtoolBatchStarting || order.qvtoolBatchPending)) return null;
+
+    if (order.status === 'stopping') {
+      const pending = patch.qvtoolBatchPending ?? order.qvtoolBatchPending;
+      const starting = patch.qvtoolBatchStarting ?? order.qvtoolBatchStarting;
+      if (!pending && !starting) {
+        tx.update(orderRef, { ...patch, ...stoppedOrderFields(), ...(uncertainSubmission && { stopUnconfirmed: true }) });
+        return 'stopped';
+      }
+    }
+    const status = order.status === 'stopping' ? 'stopping' : patch.status ?? order.status;
+    tx.update(orderRef, { ...patch, status, processingLeaseUntil: Date.now() + LEASE_MS });
+    return status;
   });
 }
 
@@ -51,8 +83,24 @@ async function claimOrder(db, orderRef) {
 async function processOrder(orderId) {
   const db = getFirestore();
   const orderRef = db.collection('orders').doc(orderId);
-  const order = await claimOrder(db, orderRef);
+  const leaseId = randomUUID();
+  const order = await claimOrder(db, orderRef, leaseId);
   if (!order) return { success: false, message: 'Order is not ready to process' };
+  try {
+    return await processClaimedOrder(db, orderRef, order, leaseId);
+  } finally {
+    await db.runTransaction(async tx => {
+      const current = (await tx.get(orderRef)).data();
+      if (current?.processingLeaseId === leaseId) {
+        tx.update(orderRef, { processingLeaseId: FieldValue.delete(), processingLeaseUntil: FieldValue.delete() });
+      }
+    }).catch(error => console.warn('[Orders] Unable to release order lease:', error.code || 'internal'));
+  }
+}
+
+async function processClaimedOrder(db, orderRef, order, leaseId) {
+  const orderId = orderRef.id;
+  const save = (patch, options) => saveProgress(db, orderRef, leaseId, patch, options);
   const useModk8 = usesModk8Fallback(order) && order.paymentStatus === 'paid' && Boolean(order.userId);
   const inviteCode = normalizeChungSucCode(order.chungSucCode);
 
@@ -63,10 +111,11 @@ async function processOrder(orderId) {
     const packages = settings.exists ? settings.data() : config.defaultPackages;
     pkg = packages[order.packageId] || config.defaultPackages[order.packageId];
   }
-  if (!pkg) {
-    await orderRef.update({ status: 'failed', error: `Unknown package: ${order.packageId}`, completedAt: FieldValue.serverTimestamp() });
+  if (!pkg && !order.qvtoolBatchPending) {
+    await save({ status: 'failed', error: `Unknown package: ${order.packageId}`, completedAt: FieldValue.serverTimestamp() });
     return { success: false, message: 'Unknown package' };
   }
+  pkg ??= {};
 
   // Prefer the immutable values captured when the order was paid. This keeps
   // an admin price/package edit from changing an already-created order.
@@ -86,6 +135,7 @@ async function processOrder(orderId) {
   const maxAccounts = Math.max(initialCount, asNumber(config.maxOrderAccounts, 100));
   let claimedOwnAccounts = 0;
   let activeAccounts = [];
+  let batchStarting = false;
   let pendingBatchState = null;
   let lastSource = order.qvtoolSource || null;
 
@@ -94,12 +144,11 @@ async function processOrder(orderId) {
     // before creating anything new, preventing duplicate assistance.
     if (order.qvtoolBatchPending && order.qvtoolBatchId) {
       pendingBatchState = { id: order.qvtoolBatchId, accountIds: order.qvtoolBatchAccountIds || [], source: lastSource };
-      const pending = qvtool.normalizeResults(await qvtool.waitForBatch(order.qvtoolBatchId));
-      if (pending.timedOut) {
-        // Keep the claimed accounts and batch marker intact. The provider may
-        // still be working; settling them here would make a retry create a
-        // duplicate batch or release accounts prematurely.
-        await orderRef.update({ status: 'processing', qvtoolBatchPending: true });
+      const batch = order.status === 'stopping'
+        ? await qvtool.getBatch(order.qvtoolBatchId)
+        : await qvtool.waitForBatch(order.qvtoolBatchId);
+      const pending = qvtool.normalizeResults(batch);
+      if (pending.timedOut || !qvtool.isTerminal(pending.status)) {
         return { success: false, message: 'QVTool batch vẫn đang xử lý, chưa tạo batch mới.' };
       }
       const pendingAccounts = await accountPool.getAccountsByIds(pendingBatchState.accountIds);
@@ -111,13 +160,14 @@ async function processOrder(orderId) {
       failedCount += pending.failed.length;
       charged += pending.charged;
       await writeBatchLogs(db, orderId, batchNumber || 1, 'resume', pending);
-      await orderRef.update({ qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchIds: batchIds, biDone, successCount, failedCount, charged, status: 'processing' });
+      const status = await save({ qvtoolBatchStarting: false, qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchIds: batchIds, biDone, successCount, failedCount, charged });
       pendingBatchState = null;
+      if (status !== 'processing') return { success: false, message: 'Đơn đã ngừng tạo lượt mới.' };
       firstBatch = false;
     }
     if (!inviteCode && biDone < target) {
       const error = 'Mã mời lưu trên đơn không hợp lệ.';
-      await orderRef.update({ status: 'failed', error, completedAt: FieldValue.serverTimestamp() });
+      await save({ status: 'failed', error, completedAt: FieldValue.serverTimestamp() });
       return { success: false, message: error };
     }
     let batchesProcessed = 0;
@@ -132,7 +182,7 @@ async function processOrder(orderId) {
         const handedOff = await handOffToModk8(db, orderRef, {
           biDone, biTarget: target, successCount, failedCount, charged,
           qvtoolSource: lastSource, qvtoolBatchIds: batchIds, qvtoolBatchId: batchIds.at(-1) || null,
-        });
+        }, leaseId);
         return { success: handedOff, message: handedOff ? 'Đã chuyển đơn vào hàng chờ MODK8.' : 'Đơn đã thay đổi trạng thái.' };
       }
       if (!useModk8 && accounts.length < requested) {
@@ -143,11 +193,20 @@ async function processOrder(orderId) {
       activeAccounts = accounts;
       claimedOwnAccounts += accounts.length;
       const perCode = source === 'own' ? accounts.length : requested;
+      // The reservation and the admin stop request use the same order document.
+      if (!await save({ qvtoolBatchStarting: true }, { reserveBatch: true })) {
+        if (accounts.length) await accountPool.releaseAccounts(accounts.map(account => account.id));
+        return { success: false, message: 'Đơn đã ngừng tạo lượt mới.' };
+      }
+      batchStarting = true;
       const batch = await qvtool.createBatch({ code: inviteCode, accounts, perCode, source });
+      if (!batch?.id) throw new Error('QVTool không trả về mã lượt đã gửi.');
       pendingBatchState = { id: batch.id, accountIds: accounts.map((account) => account.id), source };
-      await orderRef.update({ status: 'processing', qvtoolBatchPending: true, qvtoolBatchId: batch.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: source });
+      const pendingStatus = await save({ qvtoolBatchStarting: false, qvtoolBatchPending: true, qvtoolBatchId: batch.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: source });
+      if (!pendingStatus) return { success: false, message: 'Đơn đã đổi phiên xử lý.' };
+      batchStarting = false;
       const result = qvtool.normalizeResults(await qvtool.waitForBatch(batch.id));
-      if (result.timedOut) {
+      if (result.timedOut || !qvtool.isTerminal(result.status)) {
         return { success: false, message: 'QVTool batch vẫn đang xử lý.' };
       }
       await settleAccounts(accounts, result);
@@ -160,26 +219,32 @@ async function processOrder(orderId) {
       charged += result.charged;
       lastSource = source;
       await writeBatchLogs(db, orderId, batchNumber, firstBatch ? 'initial' : 'topup', result);
-      await orderRef.update({ status: 'processing', provider: 'qvtool', qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchId: result.batchId, qvtoolBatchIds: batchIds, qvtoolSource: source, biDone, biTarget: target, successCount, failedCount, charged });
+      const status = await save({ provider: 'qvtool', qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchId: result.batchId, qvtoolBatchIds: batchIds, qvtoolSource: source, biDone, biTarget: target, successCount, failedCount, charged });
       pendingBatchState = null;
       activeAccounts = [];
+      if (status !== 'processing') return { success: false, message: 'Đơn đã ngừng tạo lượt mới.' };
       firstBatch = false;
       if (result.status !== 'completed' || result.totalBi <= 0 || result.success.length === 0) break;
     }
 
     const reachedTarget = biDone >= target;
     const status = reachedTarget ? 'completed' : 'partial';
-    await orderRef.update({ status, provider: 'qvtool', qvtoolBatchIds: batchIds, qvtoolBatchId: batchIds[batchIds.length - 1] || null, qvtoolSource: lastSource, biDone, biTarget: target, successCount, failedCount, charged, completedAt: FieldValue.serverTimestamp(), ...(reachedTarget ? {} : { partialReason: 'target_not_reached_or_account_pool_exhausted' }) });
-    return { success: reachedTarget, message: `${status}: ${biDone}/${target} Vé nhảy` };
+    const saved = await save({ status, provider: 'qvtool', qvtoolBatchIds: batchIds, qvtoolBatchId: batchIds[batchIds.length - 1] || null, qvtoolSource: lastSource, biDone, biTarget: target, successCount, failedCount, charged, completedAt: FieldValue.serverTimestamp(), ...(reachedTarget ? {} : { partialReason: 'target_not_reached_or_account_pool_exhausted' }) });
+    return { success: saved === 'completed', message: `${saved || 'Đơn đã đổi trạng thái'}: ${biDone}/${target} Vé nhảy` };
   } catch (error) {
     if (pendingBatchState) {
-      await orderRef.update({ status: 'processing', qvtoolBatchPending: true, qvtoolBatchId: pendingBatchState.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: pendingBatchState.source, lastError: error.message });
+      await save({ qvtoolBatchStarting: false, qvtoolBatchPending: true, qvtoolBatchId: pendingBatchState.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: pendingBatchState.source, lastError: error.message });
       return { success: false, message: 'QVTool batch đang xử lý, sẽ được kiểm tra lại.' };
     }
-    if (activeAccounts.length) await accountPool.releaseAccounts(activeAccounts.map((account) => account.id));
     const retryCount = (order.retryCount || 0) + 1;
-    if (retryCount < config.maxRetries) await orderRef.update({ status: 'queued', retryCount, biDone, biTarget: target, lastError: error.message });
-    else await orderRef.update({ status: biDone > 0 ? 'partial' : 'failed', retryCount, biDone, biTarget: target, error: error.message, completedAt: FieldValue.serverTimestamp() });
+    const uncertainSubmission = batchStarting && (!error.status || error.status === 408 || error.status >= 500);
+    const retry = retryCount < config.maxRetries
+      ? { status: 'queued', lastError: error.message }
+      : { status: biDone > 0 ? 'partial' : 'failed', error: error.message, completedAt: FieldValue.serverTimestamp() };
+    const saved = await save({ ...retry, qvtoolBatchStarting: false, retryCount, biDone, biTarget: target }, { uncertainSubmission });
+    if (activeAccounts.length && !(uncertainSubmission && saved === 'stopped')) {
+      await accountPool.releaseAccounts(activeAccounts.map(account => account.id));
+    }
     return { success: false, message: error.message };
   }
 }

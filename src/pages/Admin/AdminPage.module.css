@@ -328,6 +328,12 @@
   box-shadow: 0 4px 20px rgba(239, 68, 68, 0.4);
 }
 
+.stopOrderBtn {
+  padding: 7px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* ============================
    Orders Table
    ============================ */

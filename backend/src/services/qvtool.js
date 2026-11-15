@@ -6,6 +6,7 @@ async function request(path, options = {}) {
   if (!config.qvtool.apiKey) throw new Error('QVTOOL_API_KEY is not configured');
   const response = await fetch(`${config.qvtool.baseUrl}${path}`, {
     ...options,
+    signal: AbortSignal.timeout(25000),
     headers: { Authorization: `Bearer ${config.qvtool.apiKey}`, Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
   });
   const body = await response.json().catch(() => ({}));

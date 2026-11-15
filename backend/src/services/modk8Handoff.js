@@ -1,8 +1,9 @@
 const { FieldValue } = require('firebase-admin/firestore');
 const { normalizeChungSucCode } = require('./chungSucCode');
 const { MIN_TICKETS, MAX_TICKETS, usesModk8Fallback } = require('./packageCatalog');
+const { stoppedOrderFields } = require('./orderStop');
 
-const ACTIVE_STATUSES = ['awaiting_provider', 'provider_processing'];
+const ACTIVE_STATUSES = ['awaiting_provider', 'provider_processing', 'provider_stopping'];
 
 function suggestedPackage(remaining) {
   if (remaining <= 190) return 'Rương SS (190 vé)';
@@ -11,10 +12,10 @@ function suggestedPackage(remaining) {
   return `Vé Nhảy (${Math.min(remaining, MAX_TICKETS).toLocaleString('vi-VN')} vé)`;
 }
 
-async function handOffToModk8(db, orderRef, progress) {
+async function handOffToModk8(db, orderRef, progress, leaseId) {
   return db.runTransaction(async tx => {
     const order = (await tx.get(orderRef)).data();
-    if (!order?.userId || order.paymentStatus !== 'paid' || order.status !== 'processing' || order.qvtoolBatchPending
+    if (!order?.userId || order.paymentStatus !== 'paid' || order.status !== 'processing' || order.processingLeaseId !== leaseId || order.qvtoolBatchPending
       || !usesModk8Fallback(order) || !normalizeChungSucCode(order.chungSucCode)
       || progress.biDone >= progress.biTarget) return false;
     tx.update(orderRef, {
@@ -60,8 +61,8 @@ function fail(message, status) {
 
 async function updateModk8Order(db, id, input, actor) {
   const { action, tickets } = input || {};
-  if (!['start', 'progress'].includes(action)) fail('Thao tác không hợp lệ.', 400);
-  if (action === 'progress' && (!Number.isSafeInteger(tickets) || tickets < 0)) {
+  if (!['start', 'progress', 'finish_stop'].includes(action)) fail('Thao tác không hợp lệ.', 400);
+  if (action !== 'start' && (!Number.isSafeInteger(tickets) || tickets < 0)) {
     fail('Nhập tổng số vé thực nhận từ MODK8.', 400);
   }
   const orderRef = db.collection('orders').doc(id);
@@ -80,16 +81,22 @@ async function updateModk8Order(db, id, input, actor) {
       tx.update(orderRef, next);
       return summarize(id, { ...order, ...next });
     }
-    if (order.status === 'completed' && tickets === order.modk8.deliveredTickets) return summarize(id, order);
-    if (order.status !== 'provider_processing') fail('Cần bắt đầu xử lý đơn trước khi ghi nhận vé.', 409);
+    const finishingStop = action === 'finish_stop';
+    const terminalStatus = finishingStop ? 'stopped' : 'completed';
+    if (order.status === terminalStatus && tickets === order.modk8.deliveredTickets) return summarize(id, order);
+    if (order.status !== (finishingStop ? 'provider_stopping' : 'provider_processing')) {
+      fail('Thao tác không khớp trạng thái đơn. Hãy tải lại hàng chờ.', 409);
+    }
     if (tickets < order.modk8.deliveredTickets) fail('Tổng vé không thể thấp hơn số đã ghi nhận.', 409);
     const biDone = order.modk8.localTickets + tickets;
     if (!Number.isSafeInteger(biDone) || tickets > order.biTarget + MAX_TICKETS) fail('Số vé ghi nhận vượt giới hạn.', 400);
     const completed = biDone >= order.biTarget;
     const next = {
       biDone,
-      status: completed ? 'completed' : 'provider_processing',
-      completedAt: completed ? FieldValue.serverTimestamp() : null,
+      ...(finishingStop ? stoppedOrderFields() : {
+        status: completed ? 'completed' : 'provider_processing',
+        completedAt: completed ? FieldValue.serverTimestamp() : null,
+      }),
       modk8: { ...order.modk8, deliveredTickets: tickets, updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid },
     };
     tx.update(orderRef, next);

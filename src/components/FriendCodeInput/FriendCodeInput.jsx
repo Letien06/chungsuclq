@@ -5,7 +5,7 @@ import styles from './FriendCodeInput.module.css';
 
 export const FriendCodeInput = () => {
   const {
-    selectedPackageId,
+    currentPackage,
     friendCode,
     setFriendCode,
     isBulk,
@@ -17,7 +17,7 @@ export const FriendCodeInput = () => {
     addToast
   } = useApp();
 
-  const isLsrTest = selectedPackageId === 'test_the_lsr';
+  const isLsrTest = currentPackage?.id === 'test_the_lsr';
 
   const handlePaste = async () => {
     try {

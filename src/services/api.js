@@ -14,24 +14,17 @@ const API_BASE = import.meta.env.VITE_API_URL || (
 /**
  * Helper to make API requests
  */
-async function apiRequest(path, options = {}) {
+async function apiRequest(path, { authenticated = true, headers: requestHeaders, ...options } = {}) {
   const url = `${API_BASE}${path}`;
-  let idToken = null;
-  try {
-    idToken = await getCurrentUserIdToken();
-  } catch (error) {
-    // Public requests can continue without a token. Protected requests will
-    // receive the server's 401 response and show the normal auth error.
-    console.warn('[API] Could not load Firebase ID token:', error);
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
-
-  if (idToken) {
-    headers.Authorization = `Bearer ${idToken}`;
+  const headers = new Headers(requestHeaders);
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (authenticated && !headers.has('Authorization')) {
+    try {
+      const idToken = await getCurrentUserIdToken();
+      if (idToken) headers.set('Authorization', `Bearer ${idToken}`);
+    } catch (error) {
+      console.warn('[API] Could not load Firebase ID token:', error);
+    }
   }
 
   const response = await fetch(url, {
@@ -83,9 +76,9 @@ export function listPaymentTransactions(cursor) {
   return apiRequest(`/payments/transactions${query}`);
 }
 
-export async function listOrders(params = {}) {
+export async function listOrders(params = {}, signal) {
   const query = new URLSearchParams(params).toString();
-  return apiRequest(`/orders${query ? `?${query}` : ''}`);
+  return apiRequest(`/orders${query ? `?${query}` : ''}`, { signal });
 }
 
 export async function getOrderLogs(orderId) {
@@ -129,14 +122,14 @@ export async function getSettings() {
 
 // Public storefront endpoint. Unlike getSettings(), this response contains
 // only package definitions and never exposes admin payment configuration.
-export async function getPublicPackages() {
-  return apiRequest('/packages');
+export function getPublicPackages(signal) {
+  return apiRequest('/packages', { authenticated: false, signal });
 }
 
 // Public storefront branding/support settings. Payment details are never
 // requested by this endpoint.
-export async function getPublicSiteInfo() {
-  return apiRequest('/site-info');
+export function getPublicSiteInfo(signal) {
+  return apiRequest('/site-info', { authenticated: false, signal });
 }
 
 export async function updateSettings(packages) {
@@ -179,6 +172,10 @@ export async function testToolLive(code) {
 
 export async function getAdminStats() {
   return apiRequest('/admin/stats');
+}
+
+export function stopAdminOrder(id) {
+  return apiRequest(`/admin/orders/${encodeURIComponent(id)}/stop`, { method: 'POST' });
 }
 
 export const listModk8Orders = (signal) => apiRequest('/admin/modk8/orders', { signal });

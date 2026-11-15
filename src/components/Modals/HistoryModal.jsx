@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { X, History, CheckCircle2, Loader2, AlertCircle, Copy, Check, Clock, Flame, QrCode } from 'lucide-react';
+import { X, History, CheckCircle2, CircleStop, Loader2, AlertCircle, Copy, Check, Clock, Flame, QrCode } from 'lucide-react';
 import styles from './HistoryModal.module.css';
 
-const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing'];
+const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing', 'stopping', 'provider_stopping'];
 
 export const HistoryModal = () => {
   const { activeModal, closeModal, orderHistory, openCheckout, addToast } = useApp();
@@ -97,6 +97,7 @@ export const HistoryModal = () => {
                         ? styles.statusSuccess
                         : processingStatuses.includes(ord.status) || ord.status === 'awaiting_payment'
                         ? styles.statusProcess
+                        : ord.status === 'stopped' ? styles.statusStopped
                         : styles.statusFail
                     }`}
                   >
@@ -104,6 +105,8 @@ export const HistoryModal = () => {
                       <CheckCircle2 size={12} />
                     ) : ord.status === 'awaiting_payment' ? (
                       <Clock size={12} />
+                    ) : ord.status === 'stopped' ? (
+                      <CircleStop size={12} />
                     ) : (
                       <Loader2 size={12} className={styles.spinIcon} />
                     )}
@@ -140,7 +143,7 @@ export const HistoryModal = () => {
                   </div>
 
                   <div className={styles.priceDateBox}>
-                    <span className={styles.biTag}>+{ord.bi} Vé nhảy</span>
+                    <span className={styles.biTag}>{ord.status === 'stopped' ? `${ord.biDone.toLocaleString('vi-VN')} vé đã giao` : `+${ord.bi} Vé nhảy`}</span>
                     <span className={styles.amountTag}>
                       {ord.amount?.toLocaleString('vi-VN')}đ
                     </span>

@@ -14,16 +14,21 @@ const { orderRateLimit } = require('../middleware/orderRateLimit');
 const router = express.Router();
 
 function serializeOrder(order, isAdmin = false) {
-  const { fulfillmentLines, paymentTransactionId, modk8, ...data } = order;
+  const { fulfillmentLines, paymentTransactionId, modk8, stopRequestedBy, stopUnconfirmed,
+    processingLeaseId, processingLeaseUntil, qvtoolBatchStarting, ...data } = order;
   const toIso = (value) => (value instanceof Date ? value : value?.toDate?.())?.toISOString() || null;
   return {
     ...data,
     ...(fulfillmentLines && { chungSucCodes: fulfillmentLines.map(line => line.chungSucCode) }),
     ...(isAdmin && paymentTransactionId && { paymentTransactionId }),
     ...(isAdmin && modk8 && { modk8 }),
+    ...(isAdmin && stopRequestedBy && { stopRequestedBy }),
+    ...(isAdmin && stopUnconfirmed && { stopUnconfirmed }),
     createdAt: toIso(order.createdAt),
     completedAt: toIso(order.completedAt),
     paidAt: toIso(order.paidAt),
+    ...(order.stoppedAt && { stoppedAt: toIso(order.stoppedAt) }),
+    ...(order.stopRequestedAt && { stopRequestedAt: toIso(order.stopRequestedAt) }),
   };
 }
 
@@ -129,7 +134,8 @@ router.get('/', requireAdminOrFirebaseUser(config), async (req, res) => {
     const orders = snap.docs
       .map(doc => serializeOrder({ ...doc.data(), id: doc.id }, isAdmin))
       .filter(order => !req.query.status || order.status === req.query.status);
-    res.set('Cache-Control', 'no-store').json({ orders, total: orders.length });
+    const canStopOrders = isAdmin && req.user.email_verified === true;
+    res.set('Cache-Control', 'no-store').json({ orders, total: orders.length, ...(canStopOrders && { canStopOrders }) });
   } catch (error) {
     console.error('[API] List orders error:', error);
     res.status(500).json({ error: error.message });

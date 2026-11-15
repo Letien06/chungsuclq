@@ -237,6 +237,28 @@
   min-width: 0;
 }
 
+.loadStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.packagePlaceholder {
+  min-height: 72px;
+  border: 1px solid #292d35;
+  border-radius: 8px;
+  background:
+    linear-gradient(#303540 0 0) 13px 13px / 48% 10px,
+    linear-gradient(#252b35 0 0) 13px 33px / 32% 8px,
+    linear-gradient(#222732 0 0) center bottom 10px / calc(100% - 26px) 4px,
+    #181b22;
+  background-repeat: no-repeat;
+}
+
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: 1fr;

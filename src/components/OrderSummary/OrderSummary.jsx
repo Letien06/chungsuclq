@@ -8,6 +8,7 @@ export const OrderSummary = () => {
   const {
     user,
     currentPackage,
+    packageLoadState,
     effectiveQty,
     customTickets,
     validTicketCount,
@@ -23,7 +24,20 @@ export const OrderSummary = () => {
 
   const signedIn = Boolean(user?.uid);
   const isBalanceEnough = signedIn && user.balance >= totalPrice;
-  if (!currentPackage) return null;
+  if (!currentPackage) {
+    const loading = packageLoadState === 'loading' || packageLoadState === 'slow';
+    return (
+      <div className={styles.summaryCard}>
+        <div className={styles.header}>
+          <CreditCard size={18} className={styles.headerIcon} />
+          <h3 className={styles.headerTitle}>THÔNG TIN THANH TOÁN</h3>
+        </div>
+        <button type="button" className={styles.ctaButton} disabled>
+          {loading ? 'Đang tải gói…' : 'Chưa thể đặt đơn'}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.summaryCard}>

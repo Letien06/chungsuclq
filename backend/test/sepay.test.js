@@ -60,6 +60,7 @@ before(async () => {
   const config = require('../src/config');
   const { requireAdminGoogleUser } = require('../src/middleware/firebaseAuth');
   app.use('/api/admin/modk8', requireAdminGoogleUser(config), require('../src/routes/modk8'));
+  app.use('/api/admin/orders', requireAdminGoogleUser(config), require('../src/routes/adminOrders'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -489,4 +490,137 @@ test('a pending local batch must finish before an existing order is handed off',
   assert.equal(current.biDone, 38);
   assert.equal(current.biTarget, 342);
   assert.equal(current.modk8.localTickets, 38);
+});
+
+async function seedStoppableOrder(fields = {}) {
+  const order = db.collection('orders').doc(randomBytes(10).toString('hex').toUpperCase());
+  await order.set({
+    packageId: 'ruong_skin_ss', packageName: 'RƯƠNG SS', chungSucCode: 'StopABC123',
+    userId: customer.uid, paymentMethod: 'balance', paymentStatus: 'paid', status: 'queued',
+    biDone: 0, biTarget: 190, accRequired: 5, biPerAcc: 38, createdAt: new Date(), ...fields,
+  });
+  return order;
+}
+
+const stopOrder = (id, user = admin) => request(`/admin/orders/${id}/stop`, { user, method: 'POST' });
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('only the admin can stop a queued order and repeat the action safely', async () => {
+  const order = await seedStoppableOrder({ biDone: 6 });
+  const unpaid = await seedStoppableOrder({ status: 'awaiting_payment', paymentStatus: 'unpaid', paymentMethod: 'sepay' });
+  const balance = await walletBalance(customer);
+  assert.equal((await stopOrder(order.id, null)).status, 401);
+  assert.equal((await stopOrder(order.id, customer)).status, 403);
+  assert.equal((await stopOrder(unpaid.id)).status, 409);
+  assert.equal((await request('/orders', { user: customer })).data.canStopOrders, undefined);
+  assert.equal((await request('/orders', { user: admin })).data.canStopOrders, true);
+  assert.equal((await stopOrder(order.id)).status, 200);
+  const first = (await order.get()).data();
+  assert.equal(first.stopRequestedBy, admin.uid);
+  assert.equal((await stopOrder(order.id)).data.order.status, 'stopped');
+  const data = (await orderStatus(order.id)).data;
+  assert.equal(data.biDone, 6);
+  assert.equal(data.paymentStatus, 'paid');
+  assert.equal(data.stopRequestedBy, undefined);
+  assert.equal(data.stoppedAt, first.stoppedAt.toDate().toISOString());
+  assert.equal(await walletBalance(customer), balance);
+  const { processOrder } = require('../src/services/orderProcessor');
+  assert.equal((await processOrder(order.id)).success, false);
+});
+
+test('stopping while the worker claims accounts prevents the next provider submission', { timeout: 12000 }, async context => {
+  const order = await seedStoppableOrder();
+  const account = db.collection('accounts').doc('test-stop-ready');
+  await account.set({ username: 'stop-ready', password: 'fixture', status: 'available', totalUsed: 0 });
+  const qvtool = require('../src/services/qvtool');
+  const accountPool = require('../src/services/accountPool');
+  const { processOrder } = require('../src/services/orderProcessor');
+  const providerCall = context.mock.method(qvtool, 'createBatch', async () => assert.fail('A stopped order cannot submit a batch'));
+  const originalClaim = accountPool.claimAvailableAccounts;
+  const claimed = deferred();
+  const release = deferred();
+  context.mock.method(accountPool, 'claimAvailableAccounts', async count => {
+    const accounts = await originalClaim(count);
+    claimed.resolve(accounts);
+    await release.promise;
+    return accounts;
+  });
+
+  const worker = processOrder(order.id);
+  try {
+    const accounts = await Promise.race([claimed.promise, worker.then(() => assert.fail('Worker did not claim the account'))]);
+    assert.equal(accounts[0].id, account.id);
+    assert.equal((await stopOrder(order.id)).data.order.status, 'stopped');
+  } finally {
+    release.resolve();
+    await worker;
+  }
+  assert.equal((await account.get()).data().status, 'available');
+  assert.equal(providerCall.mock.callCount(), 0);
+  assert.equal((await order.get()).data().status, 'stopped');
+});
+
+test('a stop during submission waits for the same provider batch and records it once', { timeout: 15000 }, async context => {
+  const order = await seedStoppableOrder();
+  const batchId = 'test-stop-after-current';
+  const qvtool = require('../src/services/qvtool');
+  const { processOrder } = require('../src/services/orderProcessor');
+  const submitting = deferred();
+  const respond = deferred();
+  const create = context.mock.method(qvtool, 'createBatch', async () => {
+    submitting.resolve();
+    await respond.promise;
+    return { id: batchId };
+  });
+  context.mock.method(qvtool, 'waitForBatch', async id => ({ id, status: 'running', timedOut: true }));
+  let status = 'running';
+  const poll = context.mock.method(qvtool, 'getBatch', async id => {
+    assert.equal(id, batchId);
+    return { id, status, rows: [{ username: 'stop-ready', status: 'success', reward: 6 }] };
+  });
+
+  const worker = processOrder(order.id);
+  try {
+    await Promise.race([submitting.promise, worker.then(() => assert.fail('Batch was never reserved'))]);
+    assert.equal((await stopOrder(order.id)).status, 202);
+    assert.equal((await orderStatus(order.id)).data.status, 'stopping');
+    assert.equal((await stopOrder(order.id)).status, 202);
+    assert.equal((await processOrder(order.id)).success, false);
+    assert.equal(poll.mock.callCount(), 0);
+  } finally {
+    respond.resolve();
+    await worker;
+  }
+  await processOrder(order.id);
+  assert.equal((await order.get()).data().status, 'stopping');
+  assert.equal((await db.collection('accounts').doc('test-stop-ready').get()).data().status, 'in_use');
+  status = 'completed';
+  await Promise.all([processOrder(order.id), processOrder(order.id)]);
+  const finished = (await order.get()).data();
+  assert.equal(finished.status, 'stopped');
+  assert.equal(finished.biDone, 6);
+  assert.equal(finished.qvtoolBatchPending, false);
+  assert.equal(create.mock.callCount(), 1);
+  assert.equal((await db.collection('accounts').doc('test-stop-ready').get()).data().totalUsed, 1);
+});
+
+test('a submitted MODK8 order can record external tickets when the admin confirms stopping', async () => {
+  const order = await seedStoppableOrder({ status: 'provider_processing', provider: 'modk8', biDone: 54, modk8: { localTickets: 44, deliveredTickets: 10 } });
+  const action = (type, tickets) => request(`/admin/modk8/orders/${order.id}`, { user: admin, method: 'PATCH', body: { action: type, tickets } });
+  assert.equal((await stopOrder(order.id)).data.order.status, 'provider_stopping');
+  const queue = (await request('/admin/modk8/orders', { user: admin })).data.orders;
+  assert.equal(queue.some(item => item.id === order.id && item.status === 'provider_stopping'), true);
+  assert.equal((await action('progress', 20)).status, 409);
+  assert.equal((await action('finish_stop', 5)).status, 409);
+  const stopped = (await action('finish_stop', 20)).data.order;
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(stopped.done, 64);
+  assert.equal((await action('finish_stop', 20)).data.order.done, 64);
+  assert.equal((await orderStatus(order.id)).data.biDone, 64);
+  assert.equal((await request('/admin/modk8/orders', { user: admin })).data.orders.some(item => item.id === order.id), false);
 });

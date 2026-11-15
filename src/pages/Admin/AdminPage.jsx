@@ -9,6 +9,7 @@ import { Modk8Orders } from './Modk8Orders';
 
 const ADMIN_EMAIL = 'letiendk06@gmail.com';
 const syncedChestIds = new Set(['ruong_skin_ss', 'ruong_ss', 'full_3_ruong', 'full_ruong']);
+const stoppableStatuses = new Set(['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing']);
 
 const createPackageId = (packages) => {
   const base = 'new_service';
@@ -64,6 +65,9 @@ export function AdminPage() {
   // Dashboard data
   const [stats, setStats] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [canStopOrders, setCanStopOrders] = useState(false);
+  const [orderAction, setOrderAction] = useState(null);
+  const [activeStopId, setActiveStopId] = useState('');
   const [loading, setLoading] = useState(false);
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -218,8 +222,10 @@ export function AdminPage() {
       ]);
       if (statsResult.status === 'fulfilled') setStats(statsResult.value);
       else console.error('Load admin stats error:', statsResult.reason);
-      if (ordersResult.status === 'fulfilled') setOrders(ordersResult.value.orders || []);
-      else console.error('Load admin orders error:', ordersResult.reason);
+      if (ordersResult.status === 'fulfilled') {
+        setOrders(ordersResult.value.orders || []);
+        setCanStopOrders(ordersResult.value.canStopOrders === true);
+      } else console.error('Load admin orders error:', ordersResult.reason);
 
       if (settingsResult.status === 'fulfilled') {
         const settingsData = settingsResult.value;
@@ -272,6 +278,48 @@ export function AdminPage() {
   useEffect(() => {
     if (activeTab === 'users') loadUsers();
   }, [activeTab, loadUsers]);
+
+  const hasStoppingOrders = orders.some(order => order.status === 'stopping' || order.status === 'provider_stopping');
+  useEffect(() => {
+    if (activeTab !== 'orders' || !isAuthed || !hasStoppingOrders) return;
+    const request = new AbortController();
+    let refreshing = false;
+    const timer = setInterval(async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const result = await api.listOrders({ limit: 20 }, request.signal);
+        if (!request.signal.aborted) setOrders(result.orders || []);
+      } catch (error) {
+        if (!request.signal.aborted) console.warn('Không tải được trạng thái dừng đơn:', error);
+      } finally {
+        refreshing = false;
+      }
+    }, 8000);
+    return () => {
+      request.abort();
+      clearInterval(timer);
+    };
+  }, [activeTab, isAuthed, hasStoppingOrders]);
+
+  const handleStopOrder = async (order) => {
+    if (activeStopId) return;
+    const detail = order.status === 'provider_processing'
+      ? 'Kiểm tra số vé đã giao bên MODK8 rồi chốt dừng trong mục Đơn MODK8.'
+      : 'Đơn sẽ ngừng tạo lượt mới. Kết quả của lượt đã gửi vẫn được ghi nhận.';
+    if (!window.confirm(`Dừng đơn #${order.id}? ${detail}`)) return;
+    setActiveStopId(order.id);
+    setOrderAction(null);
+    try {
+      const { order: updated } = await api.stopAdminOrder(order.id);
+      setOrders(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+      setOrderAction({ text: updated.status === 'stopped' ? `Đã dừng đơn #${updated.id}.` : `Đã gửi yêu cầu dừng đơn #${updated.id}.` });
+    } catch (error) {
+      setOrderAction({ text: error.message, error: true });
+    } finally {
+      setActiveStopId('');
+    }
+  };
 
   const handleToggleUser = async (user) => {
     const action = user.disabled ? 'mở khóa' : 'khóa';
@@ -512,6 +560,9 @@ export function AdminPage() {
     submitted: '#057552',
     queued: '#f59e0b',
     processing: '#3b82f6',
+    stopping: '#8a4e18',
+    provider_stopping: '#8a4e18',
+    stopped: '#475569',
     completed: '#10b981',
     partial: '#8b5cf6',
     failed: '#ef4444',
@@ -521,6 +572,9 @@ export function AdminPage() {
     awaiting_payment: 'Chờ thanh toán',
     awaiting_provider: 'Chờ gửi MODK8',
     provider_processing: 'Đang xử lý MODK8',
+    provider_stopping: 'Chờ chốt dừng trên MODK8',
+    stopping: 'Đang dừng sau lượt hiện tại',
+    stopped: 'Đã dừng',
     submitted: 'Đã gửi mã vào hàng chờ',
     queued: 'Đang chờ',
     processing: 'Đang xử lý',
@@ -674,6 +728,7 @@ export function AdminPage() {
         {activeTab === 'orders' && (
           <div>
             <h2 className={styles.sectionTitle}>📦 Danh sách đơn hàng</h2>
+            {orderAction && <p className={styles.settingsHint} role={orderAction.error ? 'alert' : 'status'}>{orderAction.text}</p>}
             <div className={styles.tableWrapper}>
               <table className={styles.table}>
                 <thead>
@@ -685,12 +740,13 @@ export function AdminPage() {
                     <th>Trạng thái</th>
                     <th>Thanh toán</th>
                     <th>Thời gian</th>
+                    {canStopOrders && <th>Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {orders.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className={styles.emptyRow}>
+                      <td colSpan={canStopOrders ? 8 : 7} className={styles.emptyRow}>
                         Chưa có đơn hàng nào
                       </td>
                     </tr>
@@ -710,6 +766,7 @@ export function AdminPage() {
                           >
                             {statusLabels[order.status] || order.status}
                           </span>
+                          {order.stopUnconfirmed && <div className={styles.timeCell}>Cần kiểm tra kết quả lượt cuối trên QVTool</div>}
                         </td>
                         <td>
                           {order.payment ? (
@@ -724,6 +781,17 @@ export function AdminPage() {
                         <td className={styles.timeCell}>
                           {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '—'}
                         </td>
+                        {canStopOrders && <td>
+                          {stoppableStatuses.has(order.status) && (
+                            <button type="button" className={`${styles.actionBtnDanger} ${styles.stopOrderBtn}`} disabled={Boolean(activeStopId)}
+                              onClick={() => handleStopOrder(order)}>
+                              {activeStopId === order.id ? 'Đang gửi…' : 'Dừng đơn'}
+                            </button>
+                          )}
+                          {order.status === 'provider_stopping' && (
+                            <button type="button" className={styles.refreshBtn} onClick={() => setActiveTab('modk8')}>Chốt trên mục MODK8</button>
+                          )}
+                        </td>}
                       </tr>
                     ))
                   )}

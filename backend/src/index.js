@@ -173,6 +173,7 @@ app.use('/api/accounts', adminAuth, require('./routes/accounts'));
 app.use('/api/settings', adminAuth, requireCatalogue, require('./routes/settings'));
 app.use('/api/admin/users', adminAuth, require('./routes/users'));
 app.use('/api/admin/modk8', adminAuth, require('./routes/modk8'));
+app.use('/api/admin/orders', adminAuth, require('./routes/adminOrders'));
 // Compatibility alias for older admin builds that used the shorter path.
 app.use('/api/users', adminAuth, require('./routes/users'));
 
@@ -204,7 +205,7 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
     const accountPool = require('./services/accountPool');
 
     const ordersSnap = await db.collection('orders').get();
-    const orderStats = { total: 0, awaiting_payment: 0, awaiting_provider: 0, provider_processing: 0, queued: 0, processing: 0, completed: 0, failed: 0, partial: 0 };
+    const orderStats = { total: 0, awaiting_payment: 0, awaiting_provider: 0, provider_processing: 0, provider_stopping: 0, queued: 0, processing: 0, stopping: 0, stopped: 0, completed: 0, failed: 0, partial: 0 };
     ordersSnap.docs.forEach((doc) => {
       const data = doc.data();
       if (data.status === 'submitted') return; // Bulk items are counted as their individual fulfillment jobs.

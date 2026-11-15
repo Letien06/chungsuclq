@@ -22,6 +22,9 @@ function formatOrder(order) {
     processing: `Đang cày (${biDone}/${bi} vé nhảy)`,
     awaiting_provider: `Chờ bổ sung vé (${biDone}/${bi} vé)`,
     provider_processing: `Đang bổ sung vé (${biDone}/${bi} vé)`,
+    stopping: `Đang dừng (${biDone}/${bi} vé)`,
+    provider_stopping: `Đang dừng (${biDone}/${bi} vé)`,
+    stopped: `Đã dừng (${biDone}/${bi} vé)`,
     partial: `Hoàn thành một phần (${biDone}/${bi} vé nhảy)`,
     failed: 'Xử lý dịch vụ thất bại',
     completed: 'Hoàn thành',
@@ -156,7 +159,7 @@ export const AppProvider = ({ children }) => {
           packageName: order.packageName,
           code: order.friendCode,
           bi: order.bi,
-          status: order.status === 'completed' ? 'HOÀN THÀNH' : 'ĐANG XỬ LÝ',
+          status: { completed: 'HOÀN THÀNH', stopped: 'ĐÃ DỪNG', stopping: 'ĐANG DỪNG', provider_stopping: 'ĐANG DỪNG' }[order.status] || 'ĐANG XỬ LÝ',
           price: order.amount,
           time: order.createdAtText,
         })));
@@ -230,7 +233,12 @@ export const AppProvider = ({ children }) => {
 
   // Dynamic packages & siteInfo state
   const [packages, setPackages] = useState([]);
-  const [publicConfigReady, setPublicConfigReady] = useState(false);
+  const [packageLoadState, setPackageLoadState] = useState('loading');
+  const [packageLoadAttempt, setPackageLoadAttempt] = useState(0);
+  const retryPackages = () => {
+    setPackageLoadState('loading');
+    setPackageLoadAttempt(attempt => attempt + 1);
+  };
   const [siteInfo, setSiteInfo] = useState({
     brandPrimary: 'CHUNGSUC',
     brandAccent: 'LIENQUAN',
@@ -248,40 +256,51 @@ export const AppProvider = ({ children }) => {
     document.title = String(siteInfo?.pageTitle || fallbackTitle).trim();
   }, [siteInfo]);
 
-  // Fetch dynamic packages and prices from backend. Do not render the
-  // storefront with bundled demo/default packages first: doing so creates a
-  // visible one-frame flash before Firestore values arrive on mobile Safari.
+  // Render the storefront immediately with checkout gated on the live catalogue.
   useEffect(() => {
-    let cancelled = false;
-    Promise.allSettled([
-      api.getPublicPackages(),
-      api.getPublicSiteInfo(),
-    ]).then(([packagesResult, siteResult]) => {
-      if (cancelled) return;
-
-      if (packagesResult.status === 'fulfilled') {
-        const pkgList = Object.entries(packagesResult.value?.packages || {})
-          .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
-            && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
-          .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
-        setPackages(pkgList);
-        setSelectedPackageId((previousId) => (
-          pkgList.some((pkg) => pkg.id === previousId) ? previousId : pkgList[0]?.id
-        ));
-      } else {
-        console.warn('Could not load active packages:', packagesResult.reason);
+    const request = new AbortController();
+    const slowTimer = setTimeout(() => setPackageLoadState('slow'), 8000);
+    const deadline = setTimeout(() => {
+      setPackageLoadState('error');
+      request.abort();
+    }, 70000);
+    api.getPublicPackages(request.signal).then(data => {
+      if (request.signal.aborted) return;
+      if (!data?.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) {
+        throw new Error('Invalid package catalogue');
       }
-
-      if (siteResult.status === 'fulfilled' && siteResult.value?.siteInfo) {
-        setSiteInfo((previous) => ({ ...previous, ...siteResult.value.siteInfo }));
-      } else if (siteResult.status === 'rejected') {
-        console.warn('Could not load public site info, using defaults:', siteResult.reason);
-      }
-
-      setPublicConfigReady(true);
+      const pkgList = Object.entries(data.packages)
+        .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
+          && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
+        .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
+      setPackages(pkgList);
+      setSelectedPackageId(previousId => pkgList.some(pkg => pkg.id === previousId) ? previousId : pkgList[0]?.id);
+      setPackageLoadState('ready');
+    }).catch(error => {
+      if (request.signal.aborted) return;
+      console.warn('Could not load active packages:', error);
+      setPackageLoadState('error');
+    }).finally(() => {
+      clearTimeout(slowTimer);
+      clearTimeout(deadline);
     });
+    return () => {
+      request.abort();
+      clearTimeout(slowTimer);
+      clearTimeout(deadline);
+    };
+  }, [packageLoadAttempt]);
 
-    return () => { cancelled = true; };
+  useEffect(() => {
+    const request = new AbortController();
+    api.getPublicSiteInfo(request.signal).then(data => {
+      if (!request.signal.aborted && data?.siteInfo) {
+        setSiteInfo(previous => ({ ...previous, ...data.siteInfo }));
+      }
+    }).catch(error => {
+      if (!request.signal.aborted) console.warn('Could not load public site info:', error);
+    });
+    return () => request.abort();
   }, []);
 
   // Selected package object
@@ -342,7 +361,7 @@ export const AppProvider = ({ children }) => {
         updateOrder(data);
 
         // Later progress for manual fulfillment is refreshed in Order History.
-        if (['completed', 'failed', 'partial', 'awaiting_provider', 'provider_processing'].includes(data.status)) {
+        if (['completed', 'failed', 'partial', 'awaiting_provider', 'provider_processing', 'provider_stopping', 'stopped'].includes(data.status)) {
           clearInterval(intervalId);
           pollingRef.current.delete(orderId);
 
@@ -488,6 +507,8 @@ export const AppProvider = ({ children }) => {
         loginWithGoogle,
         logout,
         packages,
+        packageLoadState,
+        retryPackages,
         siteInfo,
         selectedPackageId,
         setSelectedPackageId,
@@ -534,13 +555,7 @@ export const AppProvider = ({ children }) => {
         handleOrderSubmit
       }}
     >
-      {publicConfigReady ? children : (
-        <div className="app-loading" role="status" aria-live="polite">
-          <div className="app-loading__mark">⚔️</div>
-          <div className="app-loading__title">Đang tải dịch vụ</div>
-          <div className="app-loading__bar" aria-hidden="true"><span /></div>
-        </div>
-      )}
+      {children}
     </AppContext.Provider>
   );
 };
