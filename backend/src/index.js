@@ -177,6 +177,7 @@ app.use('/api/accounts', adminAuth, require('./routes/accounts'));
 app.use('/api/settings', adminAuth, requireCatalogue, require('./routes/settings'));
 app.use('/api/admin/users', adminAuth, require('./routes/users'));
 app.use('/api/admin/modk8', adminAuth, require('./routes/modk8'));
+app.use('/api/workers/modk8', require('./routes/modk8Runner'));
 app.use('/api/admin/orders', adminAuth, require('./routes/adminOrders'));
 app.use('/api/admin/event-mode', adminAuth, require('./routes/eventMode'));
 // Compatibility alias for older admin builds that used the shorter path.

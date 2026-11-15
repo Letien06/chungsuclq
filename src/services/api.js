@@ -189,6 +189,14 @@ export function stopAdminOrder(id) {
 
 export const listModk8Orders = (signal) => apiRequest('/admin/modk8/orders', { signal });
 
+export const getModk8Runner = signal => apiRequest('/admin/modk8/runner', { signal });
+
+export const pairModk8Runner = maxCost => apiRequest('/admin/modk8/runner', {
+  method: 'PUT', body: JSON.stringify({ maxCost }),
+});
+
+export const disableModk8Runner = () => apiRequest('/admin/modk8/runner', { method: 'DELETE' });
+
 export function updateModk8Order(id, changes) {
   return apiRequest(`/admin/modk8/orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',

@@ -60,6 +60,7 @@ before(async () => {
   const config = require('../src/config');
   const { requireAdminGoogleUser } = require('../src/middleware/firebaseAuth');
   app.use('/api/admin/modk8', requireAdminGoogleUser(config), require('../src/routes/modk8'));
+  app.use('/api/workers/modk8', require('../src/routes/modk8Runner'));
   app.use('/api/admin/orders', requireAdminGoogleUser(config), require('../src/routes/adminOrders'));
   app.use('/api/admin/event-mode', requireAdminGoogleUser(config), require('../src/routes/eventMode'));
   server = app.listen(0, '127.0.0.1');
@@ -781,4 +782,93 @@ test('a transfer for an old checkout goes to reconciliation while event intake i
   } finally {
     await clearMode();
   }
+});
+
+const runnerSettings = '/admin/modk8/runner';
+
+function runnerRequest(path, key, body = {}) {
+  return request(`/workers/modk8${path}`, { body, headers: key ? { Authorization: `Bearer ${key}` } : {} });
+}
+
+async function pairRunner(maxCost = 2000) {
+  const answer = await request(runnerSettings, { user: admin, method: 'PUT', body: { maxCost } });
+  assert.equal(answer.status, 200);
+  return answer.data.key;
+}
+
+async function seedRunnerOrder(code, fields = {}) {
+  return seedStoppableOrder({
+    status: 'awaiting_provider', provider: 'modk8', amount: 15000, createdAt: new Date(0),
+    chungSucCode: code, modk8: { localTickets: 0, deliveredTickets: 0 }, ...fields,
+  });
+}
+
+test('the MODK8 runner key is issued only to an admin and can be revoked', async () => {
+  assert.equal((await runnerRequest('/claim')).status, 401);
+  assert.equal((await request(runnerSettings, { user: customer, method: 'PUT', body: { maxCost: 2000 } })).status, 403);
+  assert.equal((await request(runnerSettings, { user: admin, method: 'PUT', body: { maxCost: 0 } })).status, 400);
+  const key = await pairRunner();
+  assert.match(key, /^mk8_[A-Za-z0-9_-]{43}$/);
+  const settings = (await request(runnerSettings, { user: admin })).data;
+  assert.deepEqual(settings, { enabled: true, maxCost: 2000 });
+  const raw = (await db.collection('settings').doc('modk8_automation').get()).data();
+  assert.notEqual(raw.keyHash, key);
+  assert.equal(Object.hasOwn(raw, 'key'), false);
+  const disable = await request(runnerSettings, { user: admin, method: 'DELETE' });
+  assert.equal(disable.data.enabled, false);
+  assert.equal((await runnerRequest('/claim', key)).status, 401);
+});
+
+test('the runner authorizes one purchase within the budget and guards against repeat submission', async () => {
+  const key = await pairRunner(2100);
+  const manuallyStarted = await seedRunnerOrder('ManualA123', { status: 'provider_processing' });
+  const first = await seedRunnerOrder('RunnerA123', { amount: 1200 });
+  const next = await seedRunnerOrder('RunnerA123', { createdAt: new Date(1) });
+  const claim = (await runnerRequest('/claim', key)).data.order;
+  assert.equal(claim.id, first.id);
+  assert.equal(claim.code, 'RunnerA123');
+  assert.deepEqual(claim.offer, { label: 'Rương SS', tickets: 190 });
+  assert.equal(claim.limit, 1200);
+  assert.equal(claim.userId, undefined);
+  assert.equal((await request(`/admin/modk8/orders/${first.id}`, { user: admin, method: 'PATCH', body: { action: 'start' } })).status, 409);
+  const authorize = cost => runnerRequest(`/orders/${first.id}/authorize`, key, { attemptId: claim.attemptId, cost });
+  assert.equal((await authorize(1201)).data.code, 'price_limit');
+  const attempts = await Promise.all([authorize(100), authorize(100)]);
+  assert.deepEqual(attempts.map(item => item.status).sort(), [200, 409]);
+  const report = () => runnerRequest(`/orders/${first.id}/outcome`, key, { attemptId: claim.attemptId, result: 'sent' });
+  assert.equal((await report()).data.phase, 'sent');
+  assert.equal((await report()).data.phase, 'sent');
+  const firstOrder = (await first.get()).data();
+  assert.equal(firstOrder.status, 'provider_processing');
+  assert.equal(firstOrder.modk8.automation.cost, 100);
+  assert.equal(firstOrder.biDone, 0);
+  assert.equal((await manuallyStarted.get()).data().modk8.automation, undefined);
+
+  const duplicate = (await runnerRequest('/claim', key)).data.order;
+  assert.equal(duplicate.id, next.id);
+  const authorization = await runnerRequest(`/orders/${next.id}/authorize`, key, { attemptId: duplicate.attemptId, cost: 100 });
+  assert.equal(authorization.data.code, 'existing_code');
+  const outcome = await runnerRequest(`/orders/${next.id}/outcome`, key, { attemptId: duplicate.attemptId, result: 'review', reason: 'existing_code' });
+  assert.equal(outcome.data.phase, 'review');
+});
+
+test('a stopped or uncertain MODK8 submission never goes back to the automatic send queue', async () => {
+  const key = await pairRunner();
+  const stopped = await seedRunnerOrder('RunnerB123');
+  const claim = (await runnerRequest('/claim', key)).data.order;
+  assert.equal(claim.id, stopped.id);
+  assert.equal((await stopOrder(stopped.id)).data.order.status, 'stopped');
+  const rejected = await runnerRequest(`/orders/${stopped.id}/authorize`, key, { attemptId: claim.attemptId, cost: 100 });
+  assert.equal(rejected.data.code, 'stale_attempt');
+
+  const uncertain = await seedRunnerOrder('RunnerC123');
+  const picked = (await runnerRequest('/claim', key)).data.order;
+  assert.equal(picked.id, uncertain.id);
+  const target = `/orders/${uncertain.id}`;
+  assert.equal((await runnerRequest(`${target}/authorize`, key, { attemptId: picked.attemptId, cost: 100 })).status, 200);
+  const report = await runnerRequest(`${target}/outcome`, key, { attemptId: picked.attemptId, result: 'review', reason: 'unverified_submission' });
+  assert.equal(report.data.phase, 'review');
+  assert.equal((await uncertain.get()).data().status, 'provider_processing');
+  assert.notEqual((await runnerRequest('/claim', key)).data.order?.id, uncertain.id);
+  assert.equal((await request(runnerSettings, { user: admin, method: 'DELETE' })).status, 200);
 });

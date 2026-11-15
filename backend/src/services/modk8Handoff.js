@@ -2,6 +2,7 @@ const { FieldValue } = require('firebase-admin/firestore');
 const { normalizeChungSucCode } = require('./chungSucCode');
 const { MIN_TICKETS, MAX_TICKETS, usesModk8Fallback } = require('./packageCatalog');
 const { stoppedOrderFields } = require('./orderStop');
+const { automationInProgress } = require('./modk8Automation');
 
 const ACTIVE_STATUSES = ['awaiting_provider', 'provider_processing', 'provider_stopping'];
 
@@ -34,6 +35,9 @@ async function handOffToModk8(db, orderRef, progress, leaseId) {
 
 function summarize(id, data) {
   const remaining = Math.max(0, data.biTarget - data.biDone);
+  const automation = data.modk8.automation;
+  const inProgress = automationInProgress(data);
+  const phase = automation?.phase === 'sending' && !inProgress ? 'review' : automation?.phase;
   return {
     id,
     status: data.status,
@@ -43,6 +47,10 @@ function summarize(id, data) {
     done: data.biDone,
     remaining,
     deliveredTickets: data.modk8.deliveredTickets,
+    ...(phase && (phase !== 'preparing' || inProgress) && { automation: {
+      phase, cost: automation.cost ?? null,
+      reason: phase === 'review' ? automation.reason || 'unverified_submission' : null,
+    } }),
     suggestion: remaining > 0 ? suggestedPackage(remaining) : '',
   };
 }
@@ -71,12 +79,14 @@ async function updateModk8Order(db, id, input, actor) {
     if (order?.provider !== 'modk8' || !order.modk8 || !order.userId || order.paymentStatus !== 'paid') {
       fail('Không tìm thấy đơn đang chuyển qua MODK8.', 404);
     }
+    if (automationInProgress(order)) fail('Trình chạy đang gửi đơn. Hãy đợi kết quả trước khi xử lý thủ công.', 409);
     if (action === 'start') {
       if (order.status === 'provider_processing') return summarize(id, order);
       if (order.status !== 'awaiting_provider') fail('Đơn này không còn chờ xử lý.', 409);
+      const { automation: _expiredAttempt, ...modk8 } = order.modk8;
       const next = {
         status: 'provider_processing',
-        modk8: { ...order.modk8, startedAt: FieldValue.serverTimestamp(), startedBy: actor.uid },
+        modk8: { ...modk8, startedAt: FieldValue.serverTimestamp(), startedBy: actor.uid },
       };
       tx.update(orderRef, next);
       return summarize(id, { ...order, ...next });

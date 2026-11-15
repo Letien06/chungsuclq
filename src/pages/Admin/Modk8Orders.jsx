@@ -1,14 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import { listModk8Orders, updateModk8Order } from '../../services/api';
+import { Modk8RunnerSettings } from './Modk8RunnerSettings';
 import styles from './AdminPage.module.css';
 
 const MODK8_URL = 'https://modk8.top/chung-suc';
 const formatTickets = (tickets) => tickets.toLocaleString('vi-VN');
+const reviewReasons = {
+  unsupported_quantity: 'Phần vé còn thiếu cần chọn gói thủ công.',
+  invalid_amount: 'Đơn chưa đủ dữ liệu thanh toán để tự gửi.',
+  existing_code: 'Mã mời đã xuất hiện trong lịch sử hoặc từng được gửi tự động.',
+  price_limit: 'Giá MODK8 cao hơn hạn mức của đơn.',
+  quote_changed: 'Giá MODK8 đã thay đổi lúc chuẩn bị gửi.',
+  form_unavailable: 'Chưa nhận diện được form hoặc gói MODK8.',
+  confirmation_required: 'Cần xác nhận lại bên MODK8.',
+  unverified_submission: 'Chưa xác nhận được đơn trong lịch sử MODK8.',
+};
 
 function Modk8OrderCard({ order, busy, onUpdate, onNotice }) {
   const [tickets, setTickets] = useState('');
   const stopping = order.status === 'provider_stopping';
   const started = order.status === 'provider_processing' || stopping;
+  const phase = order.automation?.phase;
+  const sending = phase === 'preparing' || phase === 'sending';
+  const statusText = {
+    preparing: 'Đang chuẩn bị gửi', sending: 'Đang gửi tự động', sent: 'Đã gửi tự động', review: 'Cần đối soát',
+  }[phase] || (started ? 'Đang xử lý' : 'Chờ gửi');
 
   async function copyCode() {
     try {
@@ -23,18 +39,20 @@ function Modk8OrderCard({ order, busy, onUpdate, onNotice }) {
     <article className={styles.settingsCard}>
       <div className={styles.settingsCardHeader}>
         <h3 className={styles.pkgName}>{order.packageName}</h3>
-        <span className={styles.statusBadge}>{stopping ? 'Chờ chốt dừng' : started ? 'Đang xử lý' : 'Chờ gửi'}</span>
+        <span className={styles.statusBadge}>{stopping ? 'Chờ chốt dừng' : statusText}</span>
       </div>
       <div className={styles.modk8Details}>
         <div className={styles.timeCell}>Đơn #{order.id}</div>
         <div>Mã mời <code className={styles.code}>{order.code}</code></div>
         <div>Đã có <strong>{formatTickets(order.done)}/{formatTickets(order.target)}</strong> vé · Còn thiếu <strong>{formatTickets(order.remaining)}</strong> vé</div>
         {!stopping && <div>Gói gợi ý <strong>{order.suggestion}</strong></div>}
+        {order.automation?.cost && <div>Giá lúc gửi <strong>{order.automation.cost.toLocaleString('vi-VN')}đ</strong></div>}
+        {phase === 'review' && <p>{reviewReasons[order.automation.reason]} Kiểm tra lịch sử trước khi gửi thủ công.</p>}
       </div>
-      {started ? (
+      {sending ? <p aria-live="polite">Đợi trình chạy ghi nhận kết quả.</p> : started ? (
         <>
           <div className={styles.modk8Actions}>
-            {!stopping && <button className={styles.refreshBtn} type="button" onClick={copyCode} disabled={!order.code}>Sao chép mã mời</button>}
+            {!stopping && phase !== 'sent' && <button className={styles.refreshBtn} type="button" onClick={copyCode} disabled={!order.code}>Sao chép mã mời</button>}
             <a className={`${styles.refreshBtn} ${styles.modk8Link}`} href={MODK8_URL} target="_blank" rel="noopener noreferrer">Mở MODK8</a>
           </div>
           {stopping && <p className={styles.settingsHint}>Đối chiếu lượt đã gửi bên MODK8 rồi nhập tổng số vé thực nhận để chốt dừng. Nhập 0 nếu chưa gửi mã.</p>}
@@ -108,7 +126,8 @@ export function Modk8Orders() {
   return (
     <section aria-busy={loading || updating}>
       <h2 className={styles.sectionTitle}>Đơn MODK8</h2>
-      <p className={styles.settingsHint}>Khi kho hết acc sẵn sàng, đơn còn thiếu vé sẽ vào đây. Đối chiếu mã trong lịch sử MODK8 trước khi gửi và nhập tổng vé MODK8 báo đã trả để cập nhật cho khách.</p>
+      <Modk8RunnerSettings />
+      <p className={styles.settingsHint}>Xem trạng thái gửi mã và ghi nhận số vé MODK8 đã giao cho mỗi đơn.</p>
       <button type="button" className={styles.refreshBtn} disabled={loading || updating} onClick={() => load()}>
         {loading ? 'Đang tải…' : 'Tải lại'}
       </button>

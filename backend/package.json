@@ -10,7 +10,8 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test",
-    "save-cookies": "node scripts/save-cookies.js"
+    "save-cookies": "node scripts/save-cookies.js",
+    "modk8:runner": "node scripts/modk8-runner.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
