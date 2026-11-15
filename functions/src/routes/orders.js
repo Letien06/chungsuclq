@@ -53,9 +53,9 @@ router.post('/', requireFirebaseUser, orderRateLimit, async (req, res) => {
       : config.defaultPackages;
 
     const pkg = packages[packageId];
-    if (!pkg) {
+    if (!pkg || pkg.enabled === false || ['25_bi_le', 've_nhay'].includes(packageId)) {
       return res.status(400).json({
-        error: `Unknown package: ${packageId}. Available: ${Object.keys(packages).join(', ')}`,
+        error: 'Gói dịch vụ đã ngừng bán hoặc không được hỗ trợ trên máy chủ này.',
       });
     }
 

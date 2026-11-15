@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from './AdminPage.module.css';
 import * as api from '../../services/api';
-import { BANK_PAYMENT_INFO } from '../../data/packages';
+import { BANK_PAYMENT_INFO, TICKET_PACKAGE_ID } from '../../data/packages';
 import { buildVietQrUrl, VIETQR_BANKS } from '../../utils/vietqr';
 import { signInWithGoogle, signOutUser, waitForAuthReady } from '../../services/firebaseAuth';
 import { PaymentTransactions } from './PaymentTransactions';
+import { Modk8Orders } from './Modk8Orders';
 
 const ADMIN_EMAIL = 'letiendk06@gmail.com';
+const syncedChestIds = new Set(['ruong_skin_ss', 'ruong_ss', 'full_3_ruong', 'full_ruong']);
 
 const createPackageId = (packages) => {
   const base = 'new_service';
@@ -38,7 +40,7 @@ const normalizePackageMap = (packages) => Object.entries(packages || {}).reduce(
   const pkg = rawPackage && typeof rawPackage === 'object' ? rawPackage : {};
   const accRequired = Math.max(1, parseInt(pkg.accRequired, 10) || 1);
   const biPerAcc = Math.max(1, parseInt(pkg.biPerAcc, 10) || 38);
-  const totalBi = accRequired * biPerAcc;
+  const totalBi = Math.max(1, parseInt(pkg.totalBi ?? pkg.bi, 10) || accRequired * biPerAcc);
   next[id] = {
     ...pkg,
     id,
@@ -391,7 +393,7 @@ export function AdminPage() {
       if (!name) return next;
       const accRequired = Math.max(1, parseInt(pkg.accRequired, 10) || 1);
       const biPerAcc = Math.max(1, parseInt(pkg.biPerAcc, 10) || 38);
-      const totalBi = accRequired * biPerAcc;
+      const totalBi = Math.max(1, parseInt(pkg.totalBi ?? pkg.bi, 10) || accRequired * biPerAcc);
       next[id] = {
         ...pkg,
         id,
@@ -408,6 +410,11 @@ export function AdminPage() {
 
     if (Object.keys(packagesToSave).length !== Object.keys(editedSettings).length) {
       alert('Vui lòng nhập tên cho tất cả các gói trước khi lưu.');
+      return;
+    }
+    const ticketPackage = packagesToSave[TICKET_PACKAGE_ID];
+    if (ticketPackage?.enabled && (!Number.isSafeInteger(ticketPackage.price) || ticketPackage.price <= 0)) {
+      alert('Nhập giá bán mỗi 1.000 vé trước khi bật gói Vé Nhảy.');
       return;
     }
     setLoading(true);
@@ -512,6 +519,8 @@ export function AdminPage() {
 
   const statusLabels = {
     awaiting_payment: 'Chờ thanh toán',
+    awaiting_provider: 'Chờ gửi MODK8',
+    provider_processing: 'Đang xử lý MODK8',
     submitted: 'Đã gửi mã vào hàng chờ',
     queued: 'Đang chờ',
     processing: 'Đang xử lý',
@@ -563,6 +572,7 @@ export function AdminPage() {
         {[
           { id: 'dashboard', label: '📊 Dashboard' },
           { id: 'orders', label: '📦 Đơn hàng' },
+          { id: 'modk8', label: 'Đơn MODK8' },
           { id: 'users', label: '👤 Người dùng' },
           { id: 'accounts', label: '👥 Kho ACC' },
           { id: 'branding', label: '🌐 Tên Miền & Logo' },
@@ -724,6 +734,7 @@ export function AdminPage() {
         )}
 
         {activeTab === 'sepay' && <PaymentTransactions />}
+        {activeTab === 'modk8' && <Modk8Orders />}
 
         {/* ========== USERS ========== */}
         {activeTab === 'users' && (
@@ -1216,7 +1227,7 @@ export function AdminPage() {
               <div>
                 <h2 className={styles.sectionTitle} style={{ margin: 0 }}>⚙️ Cấu Hình & Giá Gói Dịch Vụ</h2>
                 <p className={styles.settingsHint} style={{ margin: '4px 0 0 0' }}>
-                  Chỉnh sửa giá tiền, giá thành viên, số lượng ACC và nhãn của tất cả các gói hiển thị cho khách hàng.
+                  Chỉnh giá bán, số acc dự kiến và thông tin gói hiển thị cho khách hàng.
                 </p>
               </div>
               <div className={styles.settingsActions}>
@@ -1257,6 +1268,7 @@ export function AdminPage() {
                   <div className={styles.settingsCardHeader}>
                     <h3 className={styles.pkgName} style={{ margin: 0 }}>{pkg.name || id}</h3>
                     <div className={styles.packageCardActions}>
+                      {pkg.enabled === false && <span className={styles.packageBadge}>Ngừng bán</span>}
                       {pkg.badge && (
                         <span className={styles.packageBadge}>{pkg.badge}</span>
                       )}
@@ -1291,36 +1303,48 @@ export function AdminPage() {
                       type="text"
                       value={pkg.name || ''}
                       onChange={(e) => updateEditedPackage(id, { name: e.target.value })}
-                      disabled={!settingsEditing}
+                      disabled={!settingsEditing || syncedChestIds.has(id)}
                     />
                   </div>
 
                   <div className={styles.settingsRow}>
-                    <label style={{ color: '#fbbf24', fontWeight: 'bold' }}>💵 Giá gốc (đ):</label>
+                    <label style={{ color: '#fbbf24', fontWeight: 'bold' }}>{id === TICKET_PACKAGE_ID ? 'Giá mỗi 1.000 vé (đ)' : 'Giá gốc (đ)'}</label>
                     <input
                       type="number"
-                      step={1000}
+                      min={0}
+                      step={1}
                       value={pkg.price ?? 0}
                       onChange={(e) => updateEditedPackage(id, { price: Number(e.target.value) })}
                       disabled={!settingsEditing}
                     />
                   </div>
 
-                  <div className={styles.settingsRow}>
-                    <label>👥 Số ACC cần:</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={pkg.accRequired || 0}
-                      onChange={(e) => updateEditedPackage(id, (current) => {
-                        const accReq = Math.max(1, parseInt(e.target.value, 10) || 1);
-                        const biAcc = Math.max(1, parseInt(current.biPerAcc, 10) || 38);
-                        return { accRequired: accReq, totalBi: accReq * biAcc, bi: accReq * biAcc };
-                      })}
-                      disabled={!settingsEditing}
-                    />
-                  </div>
-
+                  {id === TICKET_PACKAGE_ID ? (
+                    <div className={styles.settingsRow}>
+                      <label htmlFor="ticket-package-enabled">Mở bán Vé Nhảy</label>
+                      <select id="ticket-package-enabled" disabled={!settingsEditing} value={pkg.enabled === true ? 'open' : 'closed'}
+                        onChange={event => updateEditedPackage(id, { enabled: event.target.value === 'open' })}>
+                        <option value="open">Đang bán</option>
+                        <option value="closed">Ngừng bán</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div className={styles.settingsRow}>
+                      <label>Số acc dự kiến</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={pkg.accRequired || 0}
+                        onChange={(e) => updateEditedPackage(id, (current) => {
+                          const accReq = Math.max(1, parseInt(e.target.value, 10) || 1);
+                          if (syncedChestIds.has(id)) return { accRequired: accReq };
+                          const totalBi = accReq * current.biPerAcc;
+                          return { accRequired: accReq, totalBi, bi: totalBi };
+                        })}
+                        disabled={!settingsEditing}
+                      />
+                    </div>
+                  )}
                   <div className={styles.settingsRow}>
                     <label>Vé nhảy/ACC:</label>
                     <input
@@ -1330,6 +1354,7 @@ export function AdminPage() {
                       onChange={(e) => updateEditedPackage(id, (current) => {
                         const biAcc = Math.max(1, parseInt(e.target.value, 10) || 1);
                         const accReq = Math.max(1, parseInt(current.accRequired, 10) || 1);
+                        if (syncedChestIds.has(id) || id === TICKET_PACKAGE_ID) return { biPerAcc: biAcc };
                         return { biPerAcc: biAcc, totalBi: accReq * biAcc, bi: accReq * biAcc };
                       })}
                       disabled={!settingsEditing}
@@ -1358,9 +1383,9 @@ export function AdminPage() {
                   </div>
 
                   <div className={styles.settingsRow} style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8, marginTop: 8 }}>
-                    <label style={{ fontWeight: 'bold' }}>⭐ Tổng Vé nhảy:</label>
+                    <label style={{ fontWeight: 'bold' }}>Vé nhảy mỗi mã</label>
                     <span className={styles.calcBi}>
-                      {(pkg.accRequired || 0) * (pkg.biPerAcc || 38)} Vé nhảy
+                      {id === TICKET_PACKAGE_ID ? '1.000–38.000 vé' : `${pkg.totalBi} vé`}
                     </span>
                   </div>
                 </div>

@@ -162,14 +162,17 @@ async function claimAvailableAccounts(count) {
       const cooldownSnap = await transaction.get(cooldownQuery);
       candidates.push(...cooldownSnap.docs);
     }
-    // Queue writes only after all transaction reads have completed.
-    inUseSnap.docs.forEach((doc) => {
+    const staleClaims = inUseSnap.docs.filter((doc) => {
       const claimStarted = doc.data().claimStartedAt?.toDate?.()?.getTime?.() || 0;
-      if (!claimStarted || claimStarted < staleCutoff) {
-        transaction.update(doc.ref, { status: 'available', claimStartedAt: null, reclaimedAt: FieldValue.serverTimestamp() });
-      }
+      return !claimStarted || claimStarted < staleCutoff;
     });
-    const claimed = candidates.slice(0, requested).map((doc) => {
+    const reused = staleClaims.slice(0, Math.max(0, requested - candidates.length));
+    const claimedDocs = candidates.concat(reused);
+    // Reuse expired claims before reporting that no local accounts are ready.
+    for (const doc of staleClaims.slice(reused.length, reused.length + Math.max(0, 500 - claimedDocs.length))) {
+      transaction.update(doc.ref, { status: 'available', claimStartedAt: null, reclaimedAt: FieldValue.serverTimestamp() });
+    }
+    return claimedDocs.map((doc) => {
       const data = doc.data();
       transaction.update(doc.ref, {
         status: 'in_use',
@@ -177,7 +180,6 @@ async function claimAvailableAccounts(count) {
       });
       return { id: doc.id, username: data.username, password: data.password };
     });
-    return claimed;
   });
 }
 

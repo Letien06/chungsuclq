@@ -14,12 +14,13 @@ const { orderRateLimit } = require('../middleware/orderRateLimit');
 const router = express.Router();
 
 function serializeOrder(order, isAdmin = false) {
-  const { fulfillmentLines, paymentTransactionId, ...data } = order;
+  const { fulfillmentLines, paymentTransactionId, modk8, ...data } = order;
   const toIso = (value) => (value instanceof Date ? value : value?.toDate?.())?.toISOString() || null;
   return {
     ...data,
     ...(fulfillmentLines && { chungSucCodes: fulfillmentLines.map(line => line.chungSucCode) }),
     ...(isAdmin && paymentTransactionId && { paymentTransactionId }),
+    ...(isAdmin && modk8 && { modk8 }),
     createdAt: toIso(order.createdAt),
     completedAt: toIso(order.completedAt),
     paidAt: toIso(order.paidAt),

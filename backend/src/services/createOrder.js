@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { normalizeChungSucCode } = require('./chungSucCode');
 const config = require('../config');
 const { getPaymentConfig, canCreateSepayOrder, paymentInstructions } = require('./sepay');
+const { TICKET_PACKAGE_ID, MIN_TICKETS, MAX_TICKETS, alignPackage, isPackageForSale } = require('./packageCatalog');
 
 function fail(message, status = 400) {
   const error = new Error(message);
@@ -25,11 +26,17 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
 
   const quantity = bulk ? normalizedCodes.length : Number(input.quantity ?? 1);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) fail('Số lượng phải từ 1 đến 100.');
+  const customTickets = packageId === TICKET_PACKAGE_ID;
+  const ticketsPerCode = customTickets ? input.ticketsPerCode : null;
+  if (customTickets && ((!bulk && quantity !== 1)
+    || !Number.isSafeInteger(ticketsPerCode) || ticketsPerCode < MIN_TICKETS || ticketsPerCode > MAX_TICKETS)) {
+    fail('Gói Vé Nhảy nhận từ 1.000 đến 38.000 vé cho mỗi mã mời.');
+  }
   const requestId = typeof input.clientRequestId === 'string' ? input.clientRequestId.trim().slice(0, 120) : '';
   if (paymentMethod === 'sepay' && !requestId) fail('Thiếu mã yêu cầu đặt hàng hợp lệ.');
   const requestKey = requestId && crypto.createHash('sha256').update(JSON.stringify([user.uid, requestId])).digest('hex');
   const requestRef = requestKey ? db.collection('order_requests').doc(requestKey) : null;
-  const fingerprint = JSON.stringify([normalizedCodes, packageId, quantity, paymentMethod]);
+  const fingerprint = JSON.stringify([normalizedCodes, packageId, quantity, paymentMethod, ...(customTickets ? [ticketsPerCode] : [])]);
   const orderRef = db.collection('orders').doc(crypto.randomBytes(10).toString('hex').toUpperCase());
   const balanceRef = db.collection('user_balances').doc(user.uid);
   return db.runTransaction(async tx => {
@@ -47,12 +54,17 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
     // Checkout requires Admin's real catalogue. Preserve the existing wallet
     // defaults for installations where the settings document has never been set.
     const catalogue = packages.exists ? packages.data() : (paymentMethod === 'sepay' ? {} : config.defaultPackages);
-    const pkg = Object.hasOwn(catalogue, packageId) ? catalogue[packageId] : null;
-    if (!pkg || pkg.enabled === false) fail('Gói dịch vụ đã ngừng bán. Vui lòng tải lại trang.');
-    const unitPrice = Number(pkg.price);
-    const unitBi = Number(pkg.totalBi ?? pkg.bi);
-    const unitAccounts = Number(pkg.accRequired);
-    if (pkg.price === null || !Number.isSafeInteger(unitPrice) || unitPrice < 0
+    const storedPackage = Object.hasOwn(catalogue, packageId) ? catalogue[packageId] : null;
+    if (!isPackageForSale(packageId, storedPackage)) fail('Gói dịch vụ đã ngừng bán. Vui lòng tải lại trang.');
+    const pkg = alignPackage(packageId, storedPackage);
+    const basePrice = Number(pkg.price);
+    const configuredBiPerAcc = Number(pkg.biPerAcc);
+    const unitPrice = customTickets ? Math.ceil(basePrice * ticketsPerCode / MIN_TICKETS) : basePrice;
+    const unitBi = customTickets ? ticketsPerCode : Number(pkg.totalBi ?? pkg.bi);
+    const unitAccounts = customTickets ? Math.ceil(unitBi / (configuredBiPerAcc || 38)) : Number(pkg.accRequired);
+    if (pkg.price === null || !Number.isSafeInteger(basePrice) || basePrice < 0
+      || (customTickets && !Number.isSafeInteger(basePrice * ticketsPerCode))
+      || !Number.isSafeInteger(unitPrice) || unitPrice < 0
       || !Number.isSafeInteger(unitBi) || unitBi <= 0 || !Number.isSafeInteger(unitBi * quantity)
       || !Number.isSafeInteger(unitAccounts) || unitAccounts < 1 || !Number.isSafeInteger(unitAccounts * quantity)) {
       fail('Cấu hình gói chưa hợp lệ, liên hệ quản trị viên.', 409);
@@ -69,12 +81,12 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
       balanceAfter = current - amount;
       if (amount > 0) tx.set(balanceRef, { balance: balanceAfter, email: user.email || null, updatedAt: new Date().toISOString() }, { merge: true });
     }
-    const configuredBiPerAcc = Number(pkg.biPerAcc);
     const biPerAcc = configuredBiPerAcc > 0 ? configuredBiPerAcc : Math.ceil(unitBi / unitAccounts);
     const order = {
       chungSucCode: normalizedCodes.length === 1 ? normalizedCodes[0] : null,
       packageId, packageName: String(pkg.name || packageId),
       quantity, unitPrice, amount, clientRequestId: requestId || null, userId: user.uid,
+      ...(customTickets && { ticketsPerCode }),
       userEmail: user.email || null, customerName: String(user.name || user.email || 'Khách hàng').slice(0, 80),
       accRequired: unitAccounts * quantity, biPerAcc,
       biTarget: unitBi * quantity, biDone: 0, retryCount: 0,

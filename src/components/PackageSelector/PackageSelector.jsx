@@ -22,6 +22,7 @@ export const PackageSelector = () => {
       </div>
 
       <div className={styles.grid}>
+        {packages.length === 0 && <p>Chưa có gói dịch vụ để đặt lúc này.</p>}
         {packages.map((pkg) => (
           <PackageCard
             key={pkg.id}

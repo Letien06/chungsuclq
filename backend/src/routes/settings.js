@@ -8,6 +8,7 @@ const config = require('../config');
 const qvtool = require('../services/qvtool');
 const accountPool = require('../services/accountPool');
 const { normalizeChungSucCode } = require('../services/chungSucCode');
+const { TICKET_PACKAGE_ID, alignPackage } = require('../services/packageCatalog');
 
 const router = express.Router();
 
@@ -24,8 +25,10 @@ router.get('/', async (req, res) => {
       db.collection('settings').doc('payment_info').get(),
     ]);
 
+    const catalogue = pkgDoc.exists ? pkgDoc.data() : config.defaultPackages;
+    const packages = Object.fromEntries(Object.entries(catalogue).map(([id, pkg]) => [id, alignPackage(id, pkg)]));
     res.json({
-      packages: pkgDoc.exists ? pkgDoc.data() : config.defaultPackages,
+      packages,
       siteInfo: siteDoc.exists ? siteDoc.data() : config.defaultSiteInfo,
       paymentInfo: paymentDoc.exists ? paymentDoc.data() : config.defaultPaymentInfo,
       isDefault: !pkgDoc.exists,
@@ -98,7 +101,7 @@ router.put('/', async (req, res) => {
 
     // Validate each package
     for (const [id, pkg] of Object.entries(packages)) {
-      if (!pkg.name) {
+      if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || !pkg.name) {
         return res.status(400).json({
           error: `Invalid package ${id}: requires name`,
         });
@@ -110,6 +113,10 @@ router.put('/', async (req, res) => {
       pkg.biPerAcc = parseInt(pkg.biPerAcc) || 38;
       pkg.totalBi = parseInt(pkg.totalBi) || (pkg.accRequired * pkg.biPerAcc);
       pkg.bi = pkg.totalBi;
+      if (id === TICKET_PACKAGE_ID && pkg.enabled === true && (!Number.isSafeInteger(pkg.price) || pkg.price <= 0)) {
+        return res.status(400).json({ error: 'Nhập giá bán mỗi 1.000 vé trước khi bật gói Vé Nhảy.' });
+      }
+      packages[id] = alignPackage(id, pkg);
     }
 
     const db = getFirestore();

@@ -2,8 +2,11 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const qvtool = require('./qvtool');
 const accountPool = require('./accountPool');
 const config = require('../config');
+const { usesModk8Fallback } = require('./packageCatalog');
+const { handOffToModk8 } = require('./modk8Handoff');
+const { normalizeChungSucCode } = require('./chungSucCode');
 
-const TERMINAL_BATCH_STATES = new Set(['completed', 'stopped', 'interrupted']);
+const LOCAL_BATCH_SIZE = 20;
 const asNumber = (value, fallback = 0) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : fallback; };
 const isDeadReason = (reason) => /dead|invalid|banned|disabled|exhaust|h(?:ế|e)t\s*l(?:ư|u)ợt/i.test(String(reason || ''));
 const isTemporaryReason = (reason) => /transport|timeout|network|server[_ -]?rejected|credit|rate|busy|temporar|unavailable|429|5\d\d/i.test(String(reason || ''));
@@ -50,6 +53,8 @@ async function processOrder(orderId) {
   const orderRef = db.collection('orders').doc(orderId);
   const order = await claimOrder(db, orderRef);
   if (!order) return { success: false, message: 'Order is not ready to process' };
+  const useModk8 = usesModk8Fallback(order) && order.paymentStatus === 'paid' && Boolean(order.userId);
+  const inviteCode = normalizeChungSucCode(order.chungSucCode);
 
   // New orders have a snapshot even if their package was removed after checkout.
   let pkg = { totalBi: order.biTarget, accRequired: order.accRequired, biPerAcc: order.biPerAcc };
@@ -88,6 +93,7 @@ async function processOrder(orderId) {
     // A timed-out provider request may still be running. Poll that same batch
     // before creating anything new, preventing duplicate assistance.
     if (order.qvtoolBatchPending && order.qvtoolBatchId) {
+      pendingBatchState = { id: order.qvtoolBatchId, accountIds: order.qvtoolBatchAccountIds || [], source: lastSource };
       const pending = qvtool.normalizeResults(await qvtool.waitForBatch(order.qvtoolBatchId));
       if (pending.timedOut) {
         // Keep the claimed accounts and batch marker intact. The provider may
@@ -96,7 +102,7 @@ async function processOrder(orderId) {
         await orderRef.update({ status: 'processing', qvtoolBatchPending: true });
         return { success: false, message: 'QVTool batch vẫn đang xử lý, chưa tạo batch mới.' };
       }
-      const pendingAccounts = await accountPool.getAccountsByIds(order.qvtoolBatchAccountIds || []);
+      const pendingAccounts = await accountPool.getAccountsByIds(pendingBatchState.accountIds);
       await settleAccounts(pendingAccounts, pending);
       if (pending.batchId && !batchIds.includes(pending.batchId)) batchIds.push(pending.batchId);
       batchNumber = batchIds.length;
@@ -105,41 +111,47 @@ async function processOrder(orderId) {
       failedCount += pending.failed.length;
       charged += pending.charged;
       await writeBatchLogs(db, orderId, batchNumber || 1, 'resume', pending);
-      await orderRef.update({ qvtoolBatchPending: false, qvtoolBatchAccountIds: [], biDone, successCount, failedCount, charged, status: 'processing' });
+      await orderRef.update({ qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchIds: batchIds, biDone, successCount, failedCount, charged, status: 'processing' });
+      pendingBatchState = null;
       firstBatch = false;
     }
-    while (firstBatch || biDone < target) {
+    if (!inviteCode && biDone < target) {
+      const error = 'Mã mời lưu trên đơn không hợp lệ.';
+      await orderRef.update({ status: 'failed', error, completedAt: FieldValue.serverTimestamp() });
+      return { success: false, message: error };
+    }
+    let batchesProcessed = 0;
+    while (biDone < target && batchesProcessed < maxBatches) {
       const neededBi = Math.max(0, target - biDone);
       const calculated = firstBatch ? initialCount : Math.max(1, Math.ceil(neededBi / perAccountBi));
-      const requested = firstBatch
-        ? calculated
-        : Math.min(calculated, Math.max(0, maxAccounts - claimedOwnAccounts));
+      const requested = Math.min(calculated, maxAccounts - claimedOwnAccounts, useModk8 ? LOCAL_BATCH_SIZE : calculated);
       if (!requested) break;
       let accounts = await accountPool.claimAvailableAccounts(requested);
       let source = 'own';
-      if (accounts.length < requested) {
+      if (useModk8 && accounts.length === 0) {
+        const handedOff = await handOffToModk8(db, orderRef, {
+          biDone, biTarget: target, successCount, failedCount, charged,
+          qvtoolSource: lastSource, qvtoolBatchIds: batchIds, qvtoolBatchId: batchIds.at(-1) || null,
+        });
+        return { success: handedOff, message: handedOff ? 'Đã chuyển đơn vào hàng chờ MODK8.' : 'Đơn đã thay đổi trạng thái.' };
+      }
+      if (!useModk8 && accounts.length < requested) {
         if (accounts.length) await accountPool.releaseAccounts(accounts.map((account) => account.id));
         accounts = [];
         source = 'stock';
-      } else if (!accounts.length) {
-        break;
       }
       activeAccounts = accounts;
       claimedOwnAccounts += accounts.length;
       const perCode = source === 'own' ? accounts.length : requested;
-      const batch = await qvtool.createBatch({ code: order.chungSucCode, accounts, perCode, source });
-      await orderRef.update({ status: 'processing', qvtoolBatchPending: true, qvtoolBatchId: batch.id, qvtoolBatchAccountIds: accounts.map((account) => account.id), qvtoolSource: source });
+      const batch = await qvtool.createBatch({ code: inviteCode, accounts, perCode, source });
       pendingBatchState = { id: batch.id, accountIds: accounts.map((account) => account.id), source };
+      await orderRef.update({ status: 'processing', qvtoolBatchPending: true, qvtoolBatchId: batch.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: source });
       const result = qvtool.normalizeResults(await qvtool.waitForBatch(batch.id));
       if (result.timedOut) {
-        await orderRef.update({ status: 'processing', qvtoolBatchPending: true, qvtoolBatchId: batch.id, qvtoolBatchAccountIds: pendingBatchState.accountIds, qvtoolSource: source });
-        pendingBatchState = null;
-        activeAccounts = [];
         return { success: false, message: 'QVTool batch vẫn đang xử lý.' };
       }
       await settleAccounts(accounts, result);
-      pendingBatchState = null;
-      activeAccounts = [];
+      batchesProcessed += 1;
       batchNumber += 1;
       batchIds.push(result.batchId);
       biDone += result.totalBi;
@@ -149,9 +161,10 @@ async function processOrder(orderId) {
       lastSource = source;
       await writeBatchLogs(db, orderId, batchNumber, firstBatch ? 'initial' : 'topup', result);
       await orderRef.update({ status: 'processing', provider: 'qvtool', qvtoolBatchPending: false, qvtoolBatchAccountIds: [], qvtoolBatchId: result.batchId, qvtoolBatchIds: batchIds, qvtoolSource: source, biDone, biTarget: target, successCount, failedCount, charged });
+      pendingBatchState = null;
+      activeAccounts = [];
       firstBatch = false;
-      if (result.timedOut || result.status !== 'completed' || result.totalBi <= 0 || result.success.length === 0) break;
-      if (batchNumber >= maxBatches) break;
+      if (result.status !== 'completed' || result.totalBi <= 0 || result.success.length === 0) break;
     }
 
     const reachedTarget = biDone >= target;

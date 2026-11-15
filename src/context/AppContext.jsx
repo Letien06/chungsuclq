@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { PACKAGES } from '../data/packages';
+import { TICKET_PACKAGE_ID, MIN_TICKETS, MAX_TICKETS } from '../data/packages';
 import * as api from '../services/api';
 import { signInWithGoogle, signOutUser, getCurrentUserIdToken } from '../services/firebaseAuth';
 import confetti from 'canvas-confetti';
@@ -20,6 +20,8 @@ function formatOrder(order) {
     submitted: 'Đã chuyển các mã sang xử lý',
     queued: 'Đang chờ xử lý',
     processing: `Đang cày (${biDone}/${bi} vé nhảy)`,
+    awaiting_provider: `Chờ bổ sung vé (${biDone}/${bi} vé)`,
+    provider_processing: `Đang bổ sung vé (${biDone}/${bi} vé)`,
     partial: `Hoàn thành một phần (${biDone}/${bi} vé nhảy)`,
     failed: 'Xử lý dịch vụ thất bại',
     completed: 'Hoàn thành',
@@ -71,6 +73,7 @@ export const AppProvider = ({ children }) => {
   // 2. Order Form State
   const [selectedPackageId, setSelectedPackageId] = useState('test_the_lsr');
   const [quantity, setQuantity] = useState(1);
+  const [ticketsPerCode, setTicketsPerCode] = useState(String(MIN_TICKETS));
   const [friendCode, setFriendCode] = useState('');
   const [isBulk, setIsBulk] = useState(false);
   const [bulkCodesText, setBulkCodesText] = useState('');
@@ -226,7 +229,7 @@ export const AppProvider = ({ children }) => {
   };
 
   // Dynamic packages & siteInfo state
-  const [packages, setPackages] = useState(PACKAGES);
+  const [packages, setPackages] = useState([]);
   const [publicConfigReady, setPublicConfigReady] = useState(false);
   const [siteInfo, setSiteInfo] = useState({
     brandPrimary: 'CHUNGSUC',
@@ -257,16 +260,16 @@ export const AppProvider = ({ children }) => {
       if (cancelled) return;
 
       if (packagesResult.status === 'fulfilled') {
-        const pkgList = Object.values(packagesResult.value?.packages || {});
-        if (pkgList.length > 0) {
-          setPackages(pkgList);
-          // A package can be removed in Admin. Never keep a deleted ID active.
-          setSelectedPackageId((previousId) => (
-            pkgList.some((pkg) => pkg.id === previousId) ? previousId : pkgList[0].id
-          ));
-        }
+        const pkgList = Object.entries(packagesResult.value?.packages || {})
+          .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
+            && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
+          .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
+        setPackages(pkgList);
+        setSelectedPackageId((previousId) => (
+          pkgList.some((pkg) => pkg.id === previousId) ? previousId : pkgList[0]?.id
+        ));
       } else {
-        console.warn('Could not load dynamic packages, using defaults:', packagesResult.reason);
+        console.warn('Could not load active packages:', packagesResult.reason);
       }
 
       if (siteResult.status === 'fulfilled' && siteResult.value?.siteInfo) {
@@ -282,7 +285,7 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   // Selected package object
-  const currentPackage = packages.find((p) => p.id === selectedPackageId) || packages[0] || PACKAGES[0];
+  const currentPackage = packages.find((p) => p.id === selectedPackageId) || packages[0];
 
   // Bulk codes count
   const parsedBulkLines = parseChungSucCodes(bulkCodesText);
@@ -290,11 +293,17 @@ export const AppProvider = ({ children }) => {
   const parsedBulkCodes = parsedBulkLines.filter(isValidChungSucCode);
 
   // Price calculations
-  const effectiveQty = isBulk ? Math.max(1, parsedBulkCodes.length || 1) : quantity;
-  const unitPrice = currentPackage.price ?? 0;
-  const originalTotalPrice = (currentPackage.price ?? 0) * effectiveQty;
+  const customTickets = currentPackage?.id === TICKET_PACKAGE_ID;
+  const ticketCount = Number(ticketsPerCode);
+  const validTicketCount = Number.isSafeInteger(ticketCount) && ticketCount >= MIN_TICKETS && ticketCount <= MAX_TICKETS;
+  const effectiveQty = isBulk ? Math.max(1, parsedBulkCodes.length) : customTickets ? 1 : quantity;
+  const unitTickets = customTickets ? (validTicketCount ? ticketCount : 0) : currentPackage?.bi ?? 0;
+  const unitPrice = customTickets
+    ? Math.ceil((currentPackage.price ?? 0) * unitTickets / MIN_TICKETS)
+    : currentPackage?.price ?? 0;
+  const originalTotalPrice = unitPrice * effectiveQty;
   const totalPrice = unitPrice * effectiveQty;
-  const totalBi = (currentPackage.bi ?? currentPackage.totalBi ?? 38) * effectiveQty;
+  const totalBi = unitTickets * effectiveQty;
   const discountAmount = 0;
 
   // Modals management
@@ -332,8 +341,8 @@ export const AppProvider = ({ children }) => {
         if (!pollingRef.current.has(orderId)) return;
         updateOrder(data);
 
-        // Stop polling if order is done
-        if (['completed', 'failed', 'partial'].includes(data.status)) {
+        // Later progress for manual fulfillment is refreshed in Order History.
+        if (['completed', 'failed', 'partial', 'awaiting_provider', 'provider_processing'].includes(data.status)) {
           clearInterval(intervalId);
           pollingRef.current.delete(orderId);
 
@@ -356,6 +365,10 @@ export const AppProvider = ({ children }) => {
    */
   const handleOrderSubmit = async () => {
     if (submittingOrderRef.current) return;
+    if (!currentPackage || (customTickets && !validTicketCount)) {
+      addToast('Kiểm tra gói dịch vụ', 'Chọn gói đang bán và nhập số vé hợp lệ.', 'warning');
+      return;
+    }
     const normalizedFriendCode = normalizeChungSucCode(friendCode);
 
     // 1. Validation
@@ -405,8 +418,8 @@ export const AppProvider = ({ children }) => {
     };
     const backendPackageId = legacyPackageMap[currentPackage.id] || currentPackage.id || 'test_the_lsr';
 
-    const orderQuantity = isBulk ? 1 : quantity;
-    const fingerprint = JSON.stringify([user.uid, backendPackageId, codesList, orderQuantity]);
+    const orderQuantity = isBulk || customTickets ? 1 : quantity;
+    const fingerprint = JSON.stringify([user.uid, backendPackageId, codesList, orderQuantity, customTickets ? ticketCount : null]);
     if (submissionAttemptRef.current?.fingerprint !== fingerprint) {
       submissionAttemptRef.current = {
         fingerprint,
@@ -429,6 +442,7 @@ export const AppProvider = ({ children }) => {
           chungSucCode: code,
           packageId: backendPackageId,
           quantity: orderQuantity,
+          ...(customTickets && { ticketsPerCode: ticketCount }),
           clientRequestId: `${submissionId}:${index}`,
         });
         const order = updateOrder(result);
@@ -480,6 +494,11 @@ export const AppProvider = ({ children }) => {
         currentPackage,
         quantity,
         setQuantity,
+        customTickets,
+        ticketsPerCode,
+        setTicketsPerCode,
+        validTicketCount,
+        unitTickets,
         friendCode,
         setFriendCode: (value) => setFriendCode(normalizeChungSucCode(value)),
         isBulk,

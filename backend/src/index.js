@@ -9,9 +9,11 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { initializeApp, cert, applicationDefault } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 const config = require('./config');
 const { requireAdminGoogleUser } = require('./middleware/firebaseAuth');
 const { startOrderWorker } = require('./services/orderWorker');
+const { publicPackages, initializeModk8Catalogue } = require('./services/packageCatalog');
 const { requireFirebaseUser } = require('./middleware/firebaseAuth');
 
 // Initialize Firebase Admin SDK
@@ -100,6 +102,26 @@ app.use((req, res, next) => {
 // Admin routes require a verified Firebase ID token from the Google allowlist.
 const adminAuth = requireAdminGoogleUser(config);
 
+// Retry the one-time catalogue rollout on the next request if Firestore was unavailable.
+let catalogueReady;
+function prepareCatalogue() {
+  catalogueReady ??= initializeModk8Catalogue(getFirestore(), config.defaultPackages).catch(error => {
+    catalogueReady = undefined;
+    throw error;
+  });
+  return catalogueReady;
+}
+
+async function requireCatalogue(_req, res, next) {
+  try {
+    await prepareCatalogue();
+    next();
+  } catch (error) {
+    console.error('[Catalogue] MODK8 rollout pending:', error.code || 'internal');
+    res.status(503).json({ error: 'Danh sách gói đang được cập nhật. Vui lòng thử lại.' });
+  }
+}
+
 // ==========================================
 // Routes
 // ==========================================
@@ -110,11 +132,10 @@ app.use('/api/orders', require('./routes/orders'));
 // The storefront only needs package definitions. Keep this narrow public
 // endpoint separate from /api/settings, which also contains payment details
 // and remains admin-protected.
-app.get('/api/packages', async (_req, res) => {
+app.get('/api/packages', requireCatalogue, async (_req, res) => {
   try {
-    const { getFirestore } = require('firebase-admin/firestore');
     const doc = await getFirestore().collection('settings').doc('packages').get();
-    res.json({ packages: doc.exists ? doc.data() : config.defaultPackages });
+    res.set('Cache-Control', 'no-store').json({ packages: publicPackages(doc.exists ? doc.data() : config.defaultPackages) });
   } catch (error) {
     console.error('[API] Get public packages error:', error);
     res.status(500).json({ error: error.message });
@@ -149,8 +170,9 @@ app.get('/api/payment-info', async (_req, res) => {
 
 // Admin-protected routes
 app.use('/api/accounts', adminAuth, require('./routes/accounts'));
-app.use('/api/settings', adminAuth, require('./routes/settings'));
+app.use('/api/settings', adminAuth, requireCatalogue, require('./routes/settings'));
 app.use('/api/admin/users', adminAuth, require('./routes/users'));
+app.use('/api/admin/modk8', adminAuth, require('./routes/modk8'));
 // Compatibility alias for older admin builds that used the shorter path.
 app.use('/api/users', adminAuth, require('./routes/users'));
 
@@ -182,7 +204,7 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
     const accountPool = require('./services/accountPool');
 
     const ordersSnap = await db.collection('orders').get();
-    const orderStats = { total: 0, awaiting_payment: 0, queued: 0, processing: 0, completed: 0, failed: 0, partial: 0 };
+    const orderStats = { total: 0, awaiting_payment: 0, awaiting_provider: 0, provider_processing: 0, queued: 0, processing: 0, completed: 0, failed: 0, partial: 0 };
     ordersSnap.docs.forEach((doc) => {
       const data = doc.data();
       if (data.status === 'submitted') return; // Bulk items are counted as their individual fulfillment jobs.

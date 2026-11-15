@@ -635,6 +635,25 @@
   margin-bottom: 16px;
 }
 
+.modk8Details {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.modk8Actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.modk8Link {
+  display: inline-block;
+  text-decoration: none;
+}
+
 .settingsRow {
   display: flex;
   align-items: center;

@@ -60,7 +60,10 @@ app.get('/api/packages', async (_req, res) => {
   try {
     const { getFirestore } = require('firebase-admin/firestore');
     const doc = await getFirestore().collection('settings').doc('packages').get();
-    res.json({ packages: doc.exists ? doc.data() : config.defaultPackages });
+    const packages = doc.exists ? doc.data() : config.defaultPackages;
+    const available = Object.entries(packages).filter(([id, pkg]) =>
+      id !== '25_bi_le' && id !== 've_nhay' && pkg?.enabled !== false);
+    res.json({ packages: Object.fromEntries(available) });
   } catch (error) {
     console.error('[API] Get public packages error:', error);
     res.status(500).json({ error: error.message });

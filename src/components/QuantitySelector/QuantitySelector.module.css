@@ -236,3 +236,17 @@
   .priceHighlight, .biHighlight { font-size: 14px; }
   .pillBtn { padding-inline: 10px; }
 }
+.ticketInput {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  font-size: 16px;
+  color: #f1f5f9;
+  background: #0d1422;
+  border: 1px solid #38475d;
+  border-radius: 8px;
+}
+
+.ticketInput[aria-invalid="true"] { border-color: #f87171; }

@@ -1,21 +1,25 @@
 import React from 'react';
 import { Flame } from 'lucide-react';
+import { TICKET_PACKAGE_ID, MIN_TICKETS } from '../../data/packages';
 import styles from './PackageCard.module.css';
 
 export const PackageCard = ({ pkg, isSelected, onSelect }) => {
+  const customTickets = pkg.id === TICKET_PACKAGE_ID;
+  const price = pkg.price.toLocaleString('vi-VN');
+  const tickets = (customTickets ? MIN_TICKETS : pkg.bi).toLocaleString('vi-VN');
   return (
     <button
       type="button"
       className={`${styles.card} ${isSelected ? styles.selected : ''} ${pkg.isPriority ? styles.priorityCard : ''}`}
       onClick={() => onSelect(pkg.id)}
       aria-pressed={isSelected}
-      aria-label={`${pkg.name}, ${pkg.price.toLocaleString('vi-VN')} đồng, ${pkg.bi} Vé nhảy`}
+      aria-label={`${pkg.name}, ${price} đồng ${customTickets ? 'mỗi 1.000 vé' : `cho ${tickets} vé`}`}
     >
       {/* Header Info */}
       <div className={styles.cardHeader}>
         <h3 className={styles.packageName}>{pkg.name}</h3>
         <div className={styles.priceContainer}>
-          <span className={styles.priceValue}>{pkg.price.toLocaleString('vi-VN')}đ</span>
+          <span className={styles.priceValue}>{price}đ{customTickets && ' / 1.000 vé'}</span>
         </div>
       </div>
 
@@ -23,7 +27,7 @@ export const PackageCard = ({ pkg, isSelected, onSelect }) => {
       <div className={styles.cardSub}>
         <span className={styles.speedText}>{pkg.speedText}</span>
         <span className={styles.biAmount}>
-          <strong>{pkg.bi}</strong> Vé nhảy
+          <strong>{customTickets && 'Từ '}{tickets}</strong> Vé nhảy
         </span>
       </div>
 

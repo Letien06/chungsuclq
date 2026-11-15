@@ -47,7 +47,7 @@ const config = {
       memberPrice: 45000,
       accRequired: 9,
       biPerAcc: 38,
-      totalBi: 342,
+      totalBi: 340,
       badge: 'ƯU TIÊN',
       description: 'Cày full 3 rương sự kiện nhanh nhất, nhận tối đa quà tặng',
       isPriority: false,
@@ -55,7 +55,7 @@ const config = {
     },
     ruong_skin_ss: {
       id: 'ruong_skin_ss',
-      name: 'RƯƠNG SKIN SS',
+      name: 'RƯƠNG SS',
       price: 30000,
       memberPrice: 27000,
       accRequired: 5,
@@ -69,6 +69,7 @@ const config = {
     '25_bi_le': {
       id: '25_bi_le',
       name: '38 VÉ NHẢY LẺ',
+      enabled: false,
       price: 10000,
       memberPrice: 9000,
       accRequired: 1,
@@ -78,6 +79,17 @@ const config = {
       description: 'Bổ sung số vé nhảy còn thiếu để nhận thưởng ngay',
       isPriority: false,
       speedText: 'Tốc độ siêu tốc',
+    },
+    ve_nhay: {
+      id: 've_nhay',
+      name: 'VÉ NHẢY',
+      enabled: true,
+      price: 40000,
+      accRequired: 27,
+      biPerAcc: 38,
+      totalBi: 1000,
+      bi: 1000,
+      description: 'Chọn từ 1.000 đến 38.000 vé cho mỗi mã mời.',
     },
     goi_san_sss: {
       id: 'goi_san_sss',

@@ -203,3 +203,6 @@ export const SAMPLE_HISTORIES = [
     progress: 80
   }
 ];
+export const TICKET_PACKAGE_ID = 've_nhay';
+export const MIN_TICKETS = 1000;
+export const MAX_TICKETS = 38000;

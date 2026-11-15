@@ -1,10 +1,35 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Minus, Plus } from 'lucide-react';
+import { MIN_TICKETS, MAX_TICKETS } from '../../data/packages';
 import styles from './QuantitySelector.module.css';
 
 export const QuantitySelector = ({ compact = false }) => {
-  const { quantity, setQuantity, currentPackage, isBulk, parsedBulkCodes } = useApp();
+  const {
+    quantity, setQuantity, currentPackage, isBulk, parsedBulkCodes,
+    customTickets, ticketsPerCode, setTicketsPerCode, validTicketCount,
+  } = useApp();
+  if (customTickets) {
+    return (
+      <section className={`${styles.section} ${compact ? styles.compact : ''}`}>
+        <label htmlFor="tickets-per-code" className={styles.infoLabel}>Số vé cho mỗi mã</label>
+        <input
+          id="tickets-per-code"
+          className={styles.ticketInput}
+          type="number"
+          inputMode="numeric"
+          min={MIN_TICKETS}
+          max={MAX_TICKETS}
+          step={1}
+          value={ticketsPerCode}
+          onChange={event => setTicketsPerCode(event.target.value)}
+          aria-invalid={!validTicketCount}
+          aria-describedby="tickets-range"
+        />
+        <p id="tickets-range" className={styles.bulkNote}>Từ 1.000 đến 38.000 vé mỗi mã mời.</p>
+      </section>
+    );
+  }
 
   const handleDecrement = () => {
     if (quantity > 1) {

@@ -9,15 +9,21 @@ export const OrderSummary = () => {
     user,
     currentPackage,
     effectiveQty,
+    customTickets,
+    validTicketCount,
+    unitTickets,
+    unitPrice,
     totalPrice,
     totalBi,
     isSubmitting,
     handleOrderSubmit,
     openModal
   } = useApp();
+  const validOrder = !customTickets || validTicketCount;
 
   const signedIn = Boolean(user?.uid);
   const isBalanceEnough = signedIn && user.balance >= totalPrice;
+  if (!currentPackage) return null;
 
   return (
     <div className={styles.summaryCard}>
@@ -47,23 +53,23 @@ export const OrderSummary = () => {
 
         <div className={styles.detailRow}>
           <span className={styles.label}>Số Lượng:</span>
-          <span className={styles.value}>{effectiveQty} Gói</span>
+          <span className={styles.value}>{effectiveQty} {customTickets ? 'mã' : 'gói'}</span>
         </div>
 
         <div className={styles.detailRow}>
-          <span className={styles.label}>Vé nhảy/Gói:</span>
-          <span className={styles.biValue}>{currentPackage.bi} Vé nhảy</span>
+          <span className={styles.label}>{customTickets ? 'Vé nhảy/mã:' : 'Vé nhảy/gói:'}</span>
+          <span className={styles.biValue}>{validOrder ? `${unitTickets.toLocaleString('vi-VN')} vé` : '—'}</span>
         </div>
 
         <div className={styles.detailRow}>
-          <span className={styles.label}>Giá/Gói:</span>
-          <span className={styles.priceValue}>{currentPackage.price.toLocaleString('vi-VN')}đ</span>
+          <span className={styles.label}>{customTickets ? 'Giá/mã:' : 'Giá/gói:'}</span>
+          <span className={styles.priceValue}>{validOrder ? `${unitPrice.toLocaleString('vi-VN')}đ` : '—'}</span>
         </div>
 
 
         <div className={styles.detailRow}>
           <span className={styles.label}>Tổng Vé nhảy nhận được:</span>
-          <span className={styles.totalBiValue}>⚡ {totalBi.toLocaleString('vi-VN')} Vé nhảy</span>
+          <span className={styles.totalBiValue}>{validOrder ? `${totalBi.toLocaleString('vi-VN')} vé` : '—'}</span>
         </div>
       </div>
 
@@ -72,7 +78,7 @@ export const OrderSummary = () => {
       {/* Total Section */}
       <div className={styles.totalRow}>
         <span className={styles.totalLabel}>Tổng Tiền:</span>
-        <span className={styles.totalAmount}>{totalPrice.toLocaleString('vi-VN')}đ</span>
+        <span className={styles.totalAmount}>{validOrder ? `${totalPrice.toLocaleString('vi-VN')}đ` : '—'}</span>
       </div>
 
       {signedIn && (
@@ -82,7 +88,9 @@ export const OrderSummary = () => {
       )}
 
       <div className={styles.checkoutActions}>
-        {!signedIn ? (
+        {!validOrder ? (
+          <button type="button" className={styles.ctaButton} disabled>Nhập số vé hợp lệ</button>
+        ) : !signedIn ? (
           <button type="button" className={styles.ctaButton} onClick={() => openModal('login')}>
             <ShoppingCart size={18} />
             Đăng nhập để mua

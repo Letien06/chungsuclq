@@ -57,6 +57,9 @@ before(async () => {
   app.use('/api/payments', require('../src/routes/payments'));
   app.use(express.json());
   app.use('/api/orders', require('../src/routes/orders'));
+  const config = require('../src/config');
+  const { requireAdminGoogleUser } = require('../src/middleware/firebaseAuth');
+  app.use('/api/admin/modk8', requireAdminGoogleUser(config), require('../src/routes/modk8'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -68,9 +71,9 @@ after(async () => {
   if (firebase) await deleteApp(firebase);
 });
 
-async function request(path, { user, body, headers } = {}) {
+async function request(path, { user, body, headers, method = body === undefined ? 'GET' : 'POST' } = {}) {
   const response = await fetch(base + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       ...(user && { Authorization: `Bearer ${user.token}` }),
       ...(body !== undefined && { 'Content-Type': 'application/json' }),
@@ -353,4 +356,137 @@ test('a wallet with an invalid balance sends the transfer to reconciliation', as
   assert.equal(result.data.status, 'pending_review');
   assert.equal(await walletBalance(customer), 5.5);
   assert.equal((await request(`/payments/topups/${topUp.id}`, { user: customer })).data.reviewReason, 'invalid_wallet_balance');
+});
+
+test('the catalogue rollout preserves prices and applies the new products once', async () => {
+  const { defaultPackages } = require('../src/config');
+  const { initializeModk8Catalogue, publicPackages } = require('../src/services/packageCatalog');
+  const catalogue = db.collection('settings').doc('packages');
+  const previous = { ...defaultPackages.full_3_ruong, totalBi: 342, price: 25000 };
+  await catalogue.update({ full_3_ruong: previous, ruong_skin_ss: { ...defaultPackages.ruong_skin_ss, price: 15000 }, '25_bi_le': { ...defaultPackages['25_bi_le'], enabled: true } });
+
+  await initializeModk8Catalogue(db, defaultPackages);
+  const stored = (await catalogue.get()).data();
+  const products = publicPackages(stored);
+  assert.equal(products.full_3_ruong.totalBi, 340);
+  assert.equal(products.full_3_ruong.price, 25000);
+  assert.equal(products.ruong_skin_ss.totalBi, 190);
+  assert.equal(products.ruong_skin_ss.price, 15000);
+  assert.equal(stored['25_bi_le'].enabled, false);
+  assert.equal(products['25_bi_le'], undefined);
+  assert.equal(products.ve_nhay.price, 40000);
+  assert.equal((await payOrder({ packageId: '25_bi_le' })).status, 400);
+
+  await catalogue.update({ ve_nhay: { ...stored.ve_nhay, price: 41000, enabled: false } });
+  await initializeModk8Catalogue(db, defaultPackages);
+  const edited = (await catalogue.get()).data();
+  assert.equal(edited.ve_nhay.price, 41000);
+  assert.equal(publicPackages(edited).ve_nhay, undefined);
+  await catalogue.update({ ve_nhay: stored.ve_nhay });
+});
+
+test('custom tickets use the catalogue price and enforce the per-code range', async () => {
+  const buyer = await createUser('modk8-tickets@example.test');
+  await db.collection('user_balances').doc(buyer.uid).set({ balance: 100000 });
+  const input = { packageId: 've_nhay', chungSucCode: 'TestABC123', quantity: 1, ticketsPerCode: 1500, amount: 1, clientRequestId: randomUUID() };
+  const place = (changes) => request('/orders', { user: buyer, body: { ...input, ...changes } });
+  for (const invalid of [{ ticketsPerCode: 999 }, { ticketsPerCode: 38001 }, { ticketsPerCode: 1000.5 }, { quantity: 2 }]) {
+    assert.equal((await place(invalid)).status, 400);
+  }
+  assert.equal(await walletBalance(buyer), 100000);
+  const order = await place();
+  assert.equal(order.status, 201);
+  assert.equal(order.data.biTarget, 1500);
+  assert.equal(order.data.amount, 60000);
+  assert.equal(await walletBalance(buyer), 40000);
+  assert.equal((await place()).status, 200);
+  assert.equal((await place({ ticketsPerCode: 2000 })).status, 409);
+  assert.equal(await walletBalance(buyer), 40000);
+});
+
+test('orders spend usable local accounts first and hand off only the remaining tickets', async (context) => {
+  const qvtool = require('../src/services/qvtool');
+  const { processOrder } = require('../src/services/orderProcessor');
+  const docs = db.collection('accounts');
+  await Promise.all([
+    docs.doc('test-ready').set({ username: 'ready', password: 'fixture', status: 'available', totalUsed: 0 }),
+    docs.doc('test-expired').set({ username: 'expired', password: 'fixture', status: 'in_use', claimStartedAt: new Date(0), totalUsed: 0 }),
+  ]);
+  const batch = context.mock.method(qvtool, 'createBatch', async ({ code, accounts, perCode, source }) => {
+    assert.equal(code, 'StockAB123');
+    assert.equal(source, 'own');
+    assert.equal(perCode, 2);
+    assert.deepEqual(accounts.map(a => a.username).sort(), ['expired', 'ready']);
+    return { id: 'test-modk8-local' };
+  });
+  context.mock.method(qvtool, 'waitForBatch', async id => ({ id, status: 'completed', rows: [
+    { status: 'success', username: 'ready', reward: 38 }, { status: 'success', username: 'expired', reward: 6 },
+  ] }));
+  const buyer = await createUser('modk8-chest@example.test');
+  await db.collection('user_balances').doc(buyer.uid).set({ balance: 30000 });
+  const input = { chungSucCode: 'Chia sẻ mã mời --StockAB123--', packageId: 'full_3_ruong' };
+  const created = await request('/orders', { user: buyer, body: input });
+  assert.equal(created.status, 201);
+  const { orderId } = created.data;
+  assert.equal(created.data.biTarget, 340);
+  await processOrder(orderId);
+  assert.equal(batch.mock.callCount(), 1);
+  assert.equal((await docs.doc('test-expired').get()).data().status, 'cooldown');
+
+  const queuePath = '/admin/modk8/orders';
+  assert.equal((await request(queuePath)).status, 401);
+  assert.equal((await request(queuePath, { user: buyer })).status, 403);
+  const queue = await request(queuePath, { user: admin });
+  assert.equal(queue.status, 200);
+  const pending = queue.data.orders.find(order => order.id === orderId);
+  assert.equal(pending.status, 'awaiting_provider');
+  assert.equal(pending.code, 'StockAB123');
+  assert.equal(pending.done, 44);
+  assert.equal(pending.remaining, 296);
+  assert.equal(pending.suggestion, 'Full 3 Rương (340 vé)');
+  const customerOrder = (await orderStatus(orderId, buyer)).data;
+  assert.equal(customerOrder.modk8, undefined);
+  assert.equal(customerOrder.status, 'awaiting_provider');
+
+  const update = (body, user = admin) => request(`${queuePath}/${orderId}`, { method: 'PATCH', user, body });
+  assert.equal((await update({ action: 'start' }, buyer)).status, 403);
+  assert.equal((await update({ action: 'progress', tickets: 190 })).status, 409);
+  assert.equal((await update({ action: 'start' })).data.order.status, 'provider_processing');
+  assert.equal((await update({ action: 'progress', tickets: 190 })).data.order.done, 234);
+  assert.equal((await update({ action: 'progress', tickets: 100 })).status, 409);
+  assert.equal((await update({ action: 'progress', tickets: 340 })).data.order.status, 'completed');
+  assert.equal((await update({ action: 'progress', tickets: 340 })).data.order.done, 384);
+  assert.equal((await orderStatus(orderId, buyer)).data.status, 'completed');
+  assert.equal((await request(queuePath, { user: admin })).data.orders.some(order => order.id === orderId), false);
+});
+
+test('a pending local batch must finish before an existing order is handed off', async (context) => {
+  const qvtool = require('../src/services/qvtool');
+  const { processOrder } = require('../src/services/orderProcessor');
+  const orderRef = db.collection('orders').doc(randomBytes(10).toString('hex').toUpperCase());
+  const batchId = 'test-modk8-wait';
+  const batch = context.mock.method(qvtool, 'createBatch', async () => assert.fail('A new provider batch must not be created'));
+  let mode = 'pending';
+  context.mock.method(qvtool, 'waitForBatch', async id => {
+    assert.equal(id, batchId);
+    if (mode === 'offline') throw new Error('Provider offline');
+    if (mode === 'pending') return { id, status: 'running', timedOut: true };
+    return { id, status: 'completed', rows: [{ status: 'success', username: 'fixture', reward: 38 }] };
+  });
+  await orderRef.set({ packageId: 'full_3_ruong', packageName: 'FULL 3 RƯƠNG CŨ', biTarget: 342, accRequired: 9, biPerAcc: 38,
+    userId: customer.uid, paymentStatus: 'paid', paymentMethod: 'balance', status: 'processing', createdAt: new Date(),
+    chungSucCode: 'WaitABC123', qvtoolSource: 'own', qvtoolBatchPending: true, qvtoolBatchId: batchId });
+  await processOrder(orderRef.id);
+  assert.equal((await orderRef.get()).data().status, 'processing');
+  mode = 'offline';
+  await processOrder(orderRef.id);
+  assert.equal((await orderRef.get()).data().qvtoolBatchPending, true);
+  mode = 'finished';
+  await processOrder(orderRef.id);
+  const current = (await orderRef.get()).data();
+  assert.equal(batch.mock.callCount(), 0);
+  assert.equal(current.status, 'awaiting_provider');
+  assert.equal(current.biDone, 38);
+  assert.equal(current.biTarget, 342);
+  assert.equal(current.modk8.localTickets, 38);
 });

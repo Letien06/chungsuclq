@@ -3,6 +3,8 @@ import { useApp } from '../../context/AppContext';
 import { X, History, CheckCircle2, Loader2, AlertCircle, Copy, Check, Clock, Flame, QrCode } from 'lucide-react';
 import styles from './HistoryModal.module.css';
 
+const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing'];
+
 export const HistoryModal = () => {
   const { activeModal, closeModal, orderHistory, openCheckout, addToast } = useApp();
   const [filter, setFilter] = useState('all'); // 'all' | 'processing' | 'completed'
@@ -12,7 +14,7 @@ export const HistoryModal = () => {
 
   const filteredOrders = orderHistory.filter((ord) => {
     if (filter === 'all') return true;
-    if (filter === 'processing') return ['queued', 'processing', 'partial'].includes(ord.status);
+    if (filter === 'processing') return processingStatuses.includes(ord.status);
     return ord.status === filter;
   });
 
@@ -52,7 +54,7 @@ export const HistoryModal = () => {
             className={`${styles.filterBtn} ${filter === 'processing' ? styles.filterActive : ''}`}
             onClick={() => setFilter('processing')}
           >
-            Đang Cày ({orderHistory.filter((o) => ['queued', 'processing', 'partial'].includes(o.status)).length})
+            Đang xử lý ({orderHistory.filter((o) => processingStatuses.includes(o.status)).length})
           </button>
           <button
             className={`${styles.filterBtn} ${filter === 'completed' ? styles.filterActive : ''}`}
@@ -93,7 +95,7 @@ export const HistoryModal = () => {
                     className={`${styles.statusBadge} ${
                       ['completed', 'submitted'].includes(ord.status)
                         ? styles.statusSuccess
-                        : ['queued', 'processing', 'partial', 'awaiting_payment'].includes(ord.status)
+                        : processingStatuses.includes(ord.status) || ord.status === 'awaiting_payment'
                         ? styles.statusProcess
                         : styles.statusFail
                     }`}
