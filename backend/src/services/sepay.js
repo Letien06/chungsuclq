@@ -1,11 +1,14 @@
 const crypto = require('node:crypto');
 
-const PREFIX = 'CSLQ';
-const PAYMENT_CODE = /(?:^|[^A-Z0-9])(CSLQ[A-F0-9]{20})(?![A-Z0-9])/g;
+const ORDER_PREFIX = 'CSLQ';
+const TOPUP_PREFIX = 'UNGHO';
+const WALLET_TOPUPS = 'wallet_topups';
+const PAYMENT_CODE = /(?:^|[^A-Z0-9])((?:CSLQ|UNGHO)[A-F0-9]{20})(?![A-Z0-9])/g;
 
 function getPaymentConfig(env = process.env) {
   return {
-    checkoutMode: env.SEPAY_CHECKOUT_MODE || 'off',
+    checkoutMode: env.SEPAY_ORDER_CHECKOUT_MODE || 'off',
+    topUpMode: env.SEPAY_TOPUP_MODE || env.SEPAY_CHECKOUT_MODE || 'off',
     secret: env.SEPAY_WEBHOOK_SECRET || '',
     accountNumber: String(env.SEPAY_ACCOUNT_NUMBER || '').trim(),
     accountName: String(env.SEPAY_ACCOUNT_NAME || '').trim(),
@@ -18,11 +21,19 @@ function isReceiverConfigured(config) {
     && config.accountNumber.endsWith('8421') && Boolean(config.accountName);
 }
 
-function canCreateSepayOrder(config, user, adminEmails) {
+function canUseSepayMode(config, mode, user, adminEmails) {
   if (!isReceiverConfigured(config)) return false;
-  if (config.checkoutMode === 'public') return true;
+  if (mode === 'public') return true;
   const email = String(user?.email || '').toLowerCase();
-  return config.checkoutMode === 'admin' && user?.email_verified === true && adminEmails.includes(email);
+  return mode === 'admin' && user?.email_verified === true && adminEmails.includes(email);
+}
+
+function canCreateSepayOrder(config, user, adminEmails) {
+  return canUseSepayMode(config, config.checkoutMode, user, adminEmails);
+}
+
+function canCreateTopUp(config, user, adminEmails) {
+  return canUseSepayMode(config, config.topUpMode, user, adminEmails);
 }
 
 function verifySignature(rawBody, headers, secret, now = Date.now()) {
@@ -43,10 +54,13 @@ function extractPaymentCode(payload) {
   return matches.size === 1 ? [...matches][0] : null;
 }
 function paymentInstructions(orderId, amount, config) {
-  const code = PREFIX + orderId;
-  const query = new URLSearchParams({ amount: String(amount), addInfo: code, accountName: config.accountName });
+  return transferInstructions(ORDER_PREFIX + orderId, amount, config);
+}
+
+function transferInstructions(code, amount, config, content = code) {
+  const query = new URLSearchParams({ amount: String(amount), addInfo: content, accountName: config.accountName });
   return {
-    code, amount, bankCode: config.bankCode, bankName: 'MBBank', gateway: config.gateway,
+    code, content, amount, bankCode: config.bankCode, bankName: 'MBBank', gateway: config.gateway,
     accountNumber: config.accountNumber, accountName: config.accountName,
     qrUrl: `https://img.vietqr.io/image/MB-${encodeURIComponent(config.accountNumber)}-compact2.png?${query}`,
   };
@@ -81,12 +95,14 @@ async function recordTransfer(db, payload, config, timestamp) {
   }
   const receiptRef = db.collection('payment_transactions').doc(`sepay_${payload.id}`);
   const code = extractPaymentCode(payload);
-  const orderRef = code ? db.collection('orders').doc(code.slice(PREFIX.length)) : null;
+  const isTopUp = code?.startsWith(TOPUP_PREFIX) === true;
+  const prefix = isTopUp ? TOPUP_PREFIX : ORDER_PREFIX;
+  const targetRef = code ? db.collection(isTopUp ? WALLET_TOPUPS : 'orders').doc(code.slice(prefix.length)) : null;
   return db.runTransaction(async (tx) => {
     const receipt = await tx.get(receiptRef);
     if (receipt.exists) return { duplicate: true, status: receipt.data().status };
-    const orderSnap = orderRef ? await tx.get(orderRef) : null;
-    const order = orderSnap?.exists ? orderSnap.data() : null;
+    const targetSnap = targetRef ? await tx.get(targetRef) : null;
+    const target = targetSnap?.data();
     const amount = payload.transferAmount;
     const account = String(payload.accountNumber || '').trim();
     const gateway = String(payload.gateway || '').trim().toLowerCase();
@@ -94,18 +110,39 @@ async function recordTransfer(db, payload, config, timestamp) {
     if (payload.transferType !== 'in') reason = 'not_incoming';
     else if (account !== config.accountNumber || gateway !== config.gateway.toLowerCase()) reason = 'wrong_recipient';
     else if (!code) reason = 'missing_or_ambiguous_code';
-    else if (!order) reason = 'order_not_found';
-    else if (order.paymentMethod !== 'sepay' || order.payment?.code !== code) reason = 'wrong_payment_method';
-    else if (order.payment.accountNumber !== account || order.payment.gateway?.toLowerCase() !== gateway) reason = 'wrong_order_recipient';
-    else if (order.paymentStatus === 'paid') reason = 'order_already_paid';
-    else if (order.status !== 'awaiting_payment') reason = 'order_not_payable';
-    else if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== order.amount || amount !== order.payment.amount) reason = 'amount_mismatch';
+    else if (!target) reason = isTopUp ? 'topup_not_found' : 'order_not_found';
+    else if (target.payment?.code !== code || (!isTopUp && target.paymentMethod !== 'sepay')) reason = 'wrong_payment_method';
+    else if (target.payment.accountNumber !== account || target.payment.gateway?.toLowerCase() !== gateway) reason = 'wrong_order_recipient';
+    else if (isTopUp && target.status === 'credited') reason = 'topup_already_credited';
+    else if (isTopUp && (!target.userId || !['awaiting_transfer', 'pending_review'].includes(target.status))) reason = 'topup_not_payable';
+    else if (!isTopUp && target.paymentStatus === 'paid') reason = 'order_already_paid';
+    else if (!isTopUp && target.status !== 'awaiting_payment') reason = 'order_not_payable';
+    else if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== target.amount || amount !== target.payment.amount) reason = 'amount_mismatch';
+
+    // Read the wallet before writing the ledger or either payment document.
+    // Payment confirmation and the balance delta are committed together.
+    const balanceRef = isTopUp && !reason ? db.collection('user_balances').doc(target.userId) : null;
+    let balanceAfter = null;
+    if (balanceRef) {
+      const wallet = await tx.get(balanceRef);
+      const current = Number(wallet.data()?.balance ?? 0);
+      balanceAfter = current + amount;
+      if (!Number.isSafeInteger(current) || current < 0 || !Number.isSafeInteger(balanceAfter)) {
+        reason = 'invalid_wallet_balance';
+      }
+    }
+
     const status = reason ? 'pending_review' : 'matched';
+    const targetId = target?.payment?.code === code ? targetRef.id : null;
     tx.create(receiptRef, {
       provider: 'sepay', transactionId: payload.id, status, reason,
-      orderId: order?.payment?.code === code ? orderRef.id : null, code,
+      kind: isTopUp ? 'wallet_topup' : code ? 'order_payment' : null,
+      orderId: isTopUp ? null : targetId,
+      topUpId: isTopUp ? targetId : null,
+      userEmail: isTopUp && targetId ? target.userEmail ?? null : null,
+      code,
       amount: Number.isFinite(amount) ? amount : null,
-      expectedAmount: order?.amount ?? null, accountNumber: account.slice(0, 40),
+      expectedAmount: target?.amount ?? null, accountNumber: account.slice(0, 40),
       gateway: String(payload.gateway || '').slice(0, 80),
       transferType: String(payload.transferType || '').slice(0, 10),
       content: String(payload.content || '').slice(0, 1000),
@@ -113,15 +150,25 @@ async function recordTransfer(db, payload, config, timestamp) {
       transactionDate: String(payload.transactionDate || '').slice(0, 80),
       receivedAt: timestamp,
     });
-    if (!reason) {
-      queuePaidOrder(db, tx, orderRef, order, payload.id, timestamp);
-    } else if (reason === 'amount_mismatch' && order.paymentStatus !== 'paid') {
-      tx.update(orderRef, { paymentStatus: 'pending_review', paymentReviewReason: reason });
+    if (balanceRef && !reason) {
+      tx.set(balanceRef, {
+        balance: balanceAfter,
+        email: target.userEmail ?? null,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      tx.update(targetRef, { status: 'credited', creditedAt: timestamp, paymentTransactionId: payload.id, reviewReason: null });
+    } else if (!reason) {
+      queuePaidOrder(db, tx, targetRef, target, payload.id, timestamp);
+    } else if (reason === 'amount_mismatch' || reason === 'invalid_wallet_balance') {
+      tx.update(targetRef, isTopUp
+        ? { status: 'pending_review', reviewReason: reason }
+        : { paymentStatus: 'pending_review', paymentReviewReason: reason });
     }
     return { duplicate: false, status };
   });
 }
 module.exports = {
-  getPaymentConfig, isReceiverConfigured, canCreateSepayOrder,
-  verifySignature, paymentInstructions, recordTransfer,
+  TOPUP_PREFIX, WALLET_TOPUPS,
+  getPaymentConfig, isReceiverConfigured, canCreateSepayOrder, canCreateTopUp,
+  verifySignature, paymentInstructions, transferInstructions, recordTransfer,
 };

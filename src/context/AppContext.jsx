@@ -79,7 +79,6 @@ export const AppProvider = ({ children }) => {
   // 3. Order History State
   const [orderHistory, setOrderHistory] = useState([]);
   const [checkoutOrder, setCheckoutOrder] = useState(null);
-  const [sepayAvailable, setSepayAvailable] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // 4. Modal States
@@ -96,6 +95,7 @@ export const AppProvider = ({ children }) => {
   const pollingRef = useRef(new Map());
   const submittingOrderRef = useRef(false);
   const submissionAttemptRef = useRef(null);
+  const balanceRevision = useRef(0);
   const userId = user?.uid;
   const viewingHistory = activeModal === 'history';
 
@@ -115,16 +115,24 @@ export const AppProvider = ({ children }) => {
     try { localStorage.removeItem('cslq_orders'); } catch { /* Storage may be unavailable. */ }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    setSepayAvailable(false);
-    if (userId) {
-      api.getCheckoutAvailability().then(data => {
-        if (!cancelled) setSepayAvailable(data.enabled === true);
-      }).catch(() => { /* Checkout remains unavailable while the API is unreachable. */ });
+  const refreshBalance = useCallback(async () => {
+    if (!userId) return;
+    const revision = ++balanceRevision.current;
+    const data = await api.getMyBalance();
+    if (revision === balanceRevision.current && Number.isSafeInteger(data.balance) && data.balance >= 0) {
+      setUser(previous => previous?.uid === userId
+        ? { ...previous, balance: data.balance, balanceSource: 'server' }
+        : previous);
     }
-    return () => { cancelled = true; };
   }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    const sync = () => { refreshBalance().catch(() => {}); };
+    sync();
+    window.addEventListener('focus', sync);
+    return () => window.removeEventListener('focus', sync);
+  }, [userId, refreshBalance]);
 
   // Refresh when the customer returns to History, including after closing a QR.
   useEffect(() => {
@@ -198,16 +206,6 @@ export const AppProvider = ({ children }) => {
       };
 
       setUser(newUser);
-      localStorage.setItem('cslq_user_' + googleUser.uid, JSON.stringify(newUser));
-      try {
-        const balanceData = await api.getMyBalance();
-        const serverBalance = Number(balanceData?.balance || 0);
-        const syncedUser = { ...newUser, balance: serverBalance, balanceSource: 'server' };
-        setUser(syncedUser);
-        localStorage.setItem('cslq_user_' + googleUser.uid, JSON.stringify(syncedUser));
-      } catch (balanceError) {
-        console.warn('[Auth] Could not load server balance:', balanceError);
-      }
       addToast('Đăng nhập thành công', `Chào mừng ${newUser.displayName}!`, 'success');
       closeModal();
     } catch (error) {
@@ -363,7 +361,7 @@ export const AppProvider = ({ children }) => {
   /**
    * Submit Order - calls real Backend API
    */
-  const handleOrderSubmit = async (paymentMethod = 'balance') => {
+  const handleOrderSubmit = async () => {
     if (submittingOrderRef.current) return;
     const normalizedFriendCode = normalizeChungSucCode(friendCode);
 
@@ -388,7 +386,7 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    if (paymentMethod === 'balance' && user && user.balance < totalPrice) {
+    if (user && user.balance < totalPrice) {
       addToast('Số dư không đủ', `Bạn còn thiếu ${(totalPrice - user.balance).toLocaleString('vi-VN')}đ.`, 'warning');
       openModal('topup');
       return;
@@ -401,10 +399,6 @@ export const AppProvider = ({ children }) => {
     }
 
     const codesList = isBulk ? parsedBulkCodes : [normalizedFriendCode];
-    if (paymentMethod === 'sepay' && (codesList.length > 100 || new Set(codesList).size !== codesList.length)) {
-      addToast('Kiểm tra mã mời', 'Mỗi lần chuyển khoản hỗ trợ tối đa 100 mã mời khác nhau.', 'error');
-      return;
-    }
     submittingOrderRef.current = true;
     setIsSubmitting(true);
 
@@ -419,7 +413,7 @@ export const AppProvider = ({ children }) => {
     const backendPackageId = legacyPackageMap[currentPackage.id] || currentPackage.id || 'test_the_lsr';
 
     const orderQuantity = isBulk ? 1 : quantity;
-    const fingerprint = JSON.stringify([user.uid, paymentMethod, backendPackageId, codesList, orderQuantity]);
+    const fingerprint = JSON.stringify([user.uid, backendPackageId, codesList, orderQuantity]);
     if (submissionAttemptRef.current?.fingerprint !== fingerprint) {
       submissionAttemptRef.current = {
         fingerprint,
@@ -436,54 +430,36 @@ export const AppProvider = ({ children }) => {
         return;
       }
 
-      if (paymentMethod === 'sepay') {
+      const createdOrders = [];
+      for (const [index, code] of codesList.entries()) {
         const result = await api.createOrder({
-          chungSucCode: isBulk ? undefined : normalizedFriendCode,
-          chungSucCodes: isBulk ? codesList : undefined,
+          chungSucCode: code,
           packageId: backendPackageId,
           quantity: orderQuantity,
-          clientRequestId: submissionId,
-          paymentMethod,
+          clientRequestId: `${submissionId}:${index}`,
         });
-        if (!result.payment?.code) throw new Error('Máy chủ chưa trả về thông tin chuyển khoản.');
-        openCheckout(updateOrder(result));
-      } else {
-        const createdOrders = [];
-        for (const [index, code] of codesList.entries()) {
-          const result = await api.createOrder({
-            chungSucCode: code,
-            packageId: backendPackageId,
-            quantity: orderQuantity,
-            clientRequestId: `${submissionId}:${index}`,
-          });
-          const order = updateOrder(result);
-          createdOrders.push(order);
-          if (typeof result.balanceAfter === 'number') {
-            setUser(prev => prev?.uid === user.uid
-              ? { ...prev, balance: result.balanceAfter, balanceSource: 'server' }
-              : prev);
-          }
-          if (['queued', 'processing'].includes(order.status)) startPolling(order.id);
+        const order = updateOrder(result);
+        createdOrders.push(order);
+        if (typeof result.balanceAfter === 'number') {
+          balanceRevision.current++;
+          setUser(prev => prev?.uid === user.uid
+            ? { ...prev, balance: result.balanceAfter, balanceSource: 'server' }
+            : prev);
         }
-
-        if (createdOrders.some(order => order.duplicate)) {
-          const data = await api.getMyBalance().catch(() => null);
-          if (typeof data?.balance === 'number') {
-            setUser(prev => prev?.uid === user.uid ? { ...prev, balance: data.balance, balanceSource: 'server' } : prev);
-          }
-        }
-
-        const firstOrder = createdOrders[0];
-        setLastCompletedOrder({
-          ...firstOrder,
-          friendCode: createdOrders.length === 1 ? firstOrder.friendCode : `${createdOrders.length} mã mời`,
-          bi: createdOrders.reduce((sum, order) => sum + order.bi, 0),
-          amount: createdOrders.reduce((sum, order) => sum + order.amount, 0),
-        });
-        try { confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } }); } catch { /* Optional effect. */ }
-        openModal('success');
-        addToast('Đã đặt hàng', 'Xem tiến độ trong lịch sử đơn hàng.', 'success');
+        if (['queued', 'processing'].includes(order.status)) startPolling(order.id);
       }
+      if (createdOrders.some(order => order.duplicate)) await refreshBalance().catch(() => {});
+
+      const firstOrder = createdOrders[0];
+      setLastCompletedOrder({
+        ...firstOrder,
+        friendCode: createdOrders.length === 1 ? firstOrder.friendCode : `${createdOrders.length} mã mời`,
+        bi: createdOrders.reduce((sum, order) => sum + order.bi, 0),
+        amount: createdOrders.reduce((sum, order) => sum + order.amount, 0),
+      });
+      try { confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } }); } catch { /* Optional effect. */ }
+      openModal('success');
+      addToast('Đã đặt hàng', 'Xem tiến độ trong lịch sử đơn hàng.', 'success');
 
       submissionAttemptRef.current = null;
       setFriendCode('');
@@ -534,7 +510,7 @@ export const AppProvider = ({ children }) => {
         checkoutOrder: checkoutOrder?.userId === user?.uid ? checkoutOrder : null,
         openCheckout,
         updateOrder,
-        sepayAvailable,
+        refreshBalance,
         isSubmitting,
         activeModal,
         openModal,

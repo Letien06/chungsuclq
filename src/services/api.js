@@ -51,17 +51,15 @@ async function apiRequest(path, options = {}) {
 // Orders API
 // ==========================================
 
-export async function createOrder({
-  chungSucCode, chungSucCodes, packageId, quantity = 1, clientRequestId = '', paymentMethod = 'balance',
-}) {
+export async function createOrder({ chungSucCode, packageId, quantity = 1, clientRequestId = '' }) {
   const idToken = await getCurrentUserIdToken();
   if (!idToken) {
     throw new Error('Vui lòng đăng nhập Google trước khi đặt đơn.');
   }
-  return apiRequest(paymentMethod === 'sepay' ? '/orders/sepay' : '/orders', {
+  return apiRequest('/orders', {
     method: 'POST',
     headers: { Authorization: `Bearer ${idToken}` },
-    body: JSON.stringify({ chungSucCode, chungSucCodes, packageId, quantity, clientRequestId, paymentMethod }),
+    body: JSON.stringify({ chungSucCode, packageId, quantity, clientRequestId }),
   });
 }
 
@@ -69,7 +67,16 @@ export function getOrderStatus(orderId, signal) {
   return apiRequest(`/orders/${encodeURIComponent(orderId)}`, { signal });
 }
 
-export const getCheckoutAvailability = () => apiRequest('/payments/config');
+export const getTopUpConfig = (signal) => apiRequest('/payments/config', { signal });
+export const listTopUps = (signal) => apiRequest('/payments/topups', { signal });
+export const getTopUp = (id, signal) => apiRequest(`/payments/topups/${encodeURIComponent(id)}`, { signal });
+
+export function createTopUp(amount, clientRequestId) {
+  return apiRequest('/payments/topups', {
+    method: 'POST',
+    body: JSON.stringify({ amount, clientRequestId }),
+  });
+}
 
 export function listPaymentTransactions(cursor) {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';

@@ -11,6 +11,10 @@ const reasons = {
   order_already_paid: 'Đơn đã có giao dịch khớp',
   wrong_payment_method: 'Đơn dùng phương thức khác',
   order_not_payable: 'Đơn không còn chờ thanh toán',
+  topup_not_found: 'Không tìm thấy khoản nạp',
+  topup_already_credited: 'Khoản nạp đã được cộng trước đó',
+  topup_not_payable: 'Khoản nạp không còn chờ chuyển khoản',
+  invalid_wallet_balance: 'Số dư hiện tại cần kiểm tra',
   not_incoming: 'Giao dịch không phải tiền vào',
 };
 
@@ -57,7 +61,7 @@ export function PaymentTransactions() {
           <thead>
             <tr>
               <th>Giao dịch / thời gian</th>
-              <th>Đơn / mã chuyển khoản</th>
+              <th>Đơn hoặc khoản nạp</th>
               <th>Thực nhận</th>
               <th>Phải trả</th>
               <th>Đối soát</th>
@@ -77,13 +81,19 @@ export function PaymentTransactions() {
                 </td>
                 <td>
                   {transfer.orderId && <div className={styles.orderId}>#{transfer.orderId}</div>}
+                  {transfer.kind === 'wallet_topup' && (
+                    <>
+                      <div>Nạp số dư{transfer.topUpId ? ` #${transfer.topUpId}` : ''}</div>
+                      {transfer.userEmail && <div className={styles.sepayContent}>{transfer.userEmail}</div>}
+                    </>
+                  )}
                   <div className={styles.sepayContent}>{transfer.content || transfer.code || '—'}</div>
                 </td>
                 <td>{formatMoney(transfer.amount)}</td>
                 <td>{formatMoney(transfer.expectedAmount)}</td>
                 <td>
                   <span className={styles.statusBadge} style={{ background: transfer.status === 'matched' ? '#057552' : '#8a4e18' }}>
-                    {transfer.status === 'matched' ? 'Đã khớp' : 'Chờ đối soát'}
+                    {transfer.status !== 'matched' ? 'Chờ đối soát' : transfer.kind === 'wallet_topup' ? 'Đã cộng số dư' : 'Đã khớp'}
                   </span>
                   {transfer.reason && <div className={styles.timeCell}>{reasons[transfer.reason] || transfer.reason}</div>}
                 </td>

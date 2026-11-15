@@ -1,10 +1,12 @@
-# Thanh toán chuyển khoản SePay
+# Nạp số dư qua SePay
 
 Webhook của Chung Sức Liên Quân dùng máy chủ Render và Firebase hiện tại.
 
 **URL webhook** [https://chungsuclq-backend.onrender.com/api/payments/sepay/webhook](https://chungsuclq-backend.onrender.com/api/payments/sepay/webhook)
 
-Khách đăng nhập Google, chọn gói, nhập mã mời và bấm **Chuyển khoản qua SePay**. Máy chủ lưu giá và số vé theo gói trong Admin tại thời điểm đặt. Đơn nhiều mã mời có một QR cho toàn bộ đơn, sau đó mỗi mã được đưa vào hàng chờ riêng. Mã chuyển khoản có tiền tố `CSLQ` và 20 ký tự chữ số hoặc A–F.
+Khách đăng nhập Google, bấm **Nạp tiền**, chọn một mức nạp rồi bấm **Tạo mã QR**. Máy chủ tạo một khoản nạp gắn với tài khoản Google, số tiền và mã chuyển khoản riêng bắt đầu bằng `UNGHO`. QR giữ nguyên nội dung này. SePay báo đúng mã, đúng tiền và đúng tài khoản nhận thì ví được cộng một lần. Khách dùng số dư để thanh toán gói dịch vụ.
+
+Khoản đã tạo có thể mở lại trong **Khoản nạp gần đây**. Các khoản sai số tiền hoặc chưa tìm được mã nằm trong **Admin → Giao dịch SePay → Chờ đối soát**. Với nội dung cũ dạng `UNGHO tên_người_dùng`, quản trị viên cần đối chiếu biên lai trước khi cộng thủ công. Các mã thanh toán đơn `CSLQ…` đã tạo trước đây vẫn được đối chiếu theo đơn cũ.
 
 ## 1. Cấu hình máy chủ Render
 
@@ -12,7 +14,8 @@ Các biến dưới đây nằm trong **Environment** của dịch vụ `chungsu
 
 | Biến | Giá trị |
 | --- | --- |
-| `SEPAY_CHECKOUT_MODE` | `admin` để thử trên tài khoản Google quản trị |
+| `SEPAY_TOPUP_MODE` | `admin` cho phép quản trị viên thử, `public` cho mọi khách đã đăng nhập, `off` tạm dừng tạo QR mới. Khi chưa đặt biến này, máy chủ đọc chế độ từ `SEPAY_CHECKOUT_MODE` đã có |
+| `SEPAY_ORDER_CHECKOUT_MODE` | Mặc định `off` để ngừng tạo đơn chuyển khoản trực tiếp mới |
 | `SEPAY_ACCOUNT_NUMBER` | Số tài khoản MBBank đầy đủ, lấy từ tài khoản SePay đã xác minh đuôi 8421. Giữ cả số 0 đầu |
 | `SEPAY_ACCOUNT_NAME` | Tên chủ tài khoản đúng như SePay hiển thị |
 | `SEPAY_WEBHOOK_SECRET` | Khóa HMAC riêng của dự án, cũng nhập ở bước Bảo mật trong SePay |
@@ -30,15 +33,15 @@ Mở [Webhooks của SePay](https://my.sepay.vn/webhooks) ở chế độ Live v
 | **Bảo mật** | Chọn **HMAC-SHA256** và dán giá trị `SEPAY_WEBHOOK_SECRET`. Nếu có lựa chọn mục đích, chọn **Xác thực thanh toán** |
 | **Cảnh báo** | Chọn kênh có sẵn nếu muốn báo lỗi. Nếu bật, có thể giữ ngưỡng mặc định 3 lỗi liên tiếp |
 
-Giữ webhook `dautoiec` hiện có. Do tài khoản ngân hàng được dùng chung, tiền vào của dịch vụ khác hoặc giao dịch thiếu mã cũng có thể xuất hiện ở **Chờ đối soát**. Chỉ giao dịch khớp mã `CSLQ`, đúng số tiền và đúng tài khoản nhận mới mở hàng chờ Chung Sức. [Tạo webhook](https://developer.sepay.vn/vi/sepay-webhooks/tao-webhook) · [Xác thực HMAC](https://developer.sepay.vn/vi/sepay-webhooks/xac-thuc)
+Webhook **Chung Sức Liên Quân** trên SePay dùng chung cho mã nạp mới và mã đơn cũ. Do tài khoản ngân hàng được dùng chung, tiền vào của dịch vụ khác hoặc giao dịch thiếu mã cũng có thể xuất hiện ở **Chờ đối soát**. [Tạo webhook](https://developer.sepay.vn/vi/sepay-webhooks/tao-webhook) · [Xác thực HMAC](https://developer.sepay.vn/vi/sepay-webhooks/xac-thuc)
 
-## 3. Thử một đơn thật trước khi mở công khai
+## 3. Thử một khoản nạp thật trước khi mở công khai
 
-1. Giữ `SEPAY_CHECKOUT_MODE=admin`. Trong SePay, dùng **⋮ → Gửi thử** để kiểm tra URL và khóa. Phản hồi thành công là HTTP `201`, `success: true`. Dữ liệu thử có ID 0 chỉ kiểm tra kết nối. [Hướng dẫn webhook SePay](https://docs.sepay.vn/tich-hop-webhooks.html)
-2. Đăng nhập tài khoản Google quản trị trên [web Chung Sức](https://www.tiencoder.tech/). Chọn **38 vé nhảy lẻ**, hiện là **5.000đ**, nhập mã mời sự kiện của bạn và chọn **Chuyển khoản qua SePay**. Kiểm tra số tiền, tên người nhận, tài khoản đuôi 8421 và mã `CSLQ…` trên màn hình trước khi tự chuyển khoản.
-3. Sau khi chuyển, đối chiếu **Đã thanh toán** trong lịch sử đơn với **Admin → Giao dịch SePay → Đã khớp**. Kiểm tra **Lịch sử gửi** trong SePay có HTTP `201`, rồi theo dõi tiến độ vé của đúng mã mời.
-4. Có thể chọn **Gửi lại** cùng giao dịch trong **Lịch sử gửi**. Admin vẫn chỉ có một biên nhận cho ID giao dịch đó và đơn không được đưa vào hàng chờ thêm lần nữa. Đã có kiểm thử giả lập cho trường hợp chuyển thiếu, thừa và sai mã.
-5. Khi kết quả đúng, đổi `SEPAY_CHECKOUT_MODE=public` trên Render để mở cho khách đã đăng nhập. Đổi lại thành `off` nếu cần ngừng tạo đơn chuyển khoản mới. Webhook vẫn xét các đơn đã tạo khi còn cấu hình ngân hàng và khóa.
+1. Giữ chế độ nạp ở `admin`. Trong SePay, dùng **⋮ → Gửi thử** để kiểm tra URL và khóa. Phản hồi thành công là HTTP `201`, `success: true`. Dữ liệu thử có ID 0 chỉ kiểm tra kết nối. [Hướng dẫn webhook SePay](https://docs.sepay.vn/tich-hop-webhooks.html)
+2. Đăng nhập tài khoản Google quản trị trên [web Chung Sức](https://www.tiencoder.tech/). Bấm **Nạp tiền → 5.000đ → Tạo mã QR**. Kiểm tra số tiền, tài khoản MBBank đuôi 8421 và nội dung `UNGHO…` trên màn hình trước khi tự chuyển khoản.
+3. Sau khi chuyển, kiểm tra cửa sổ nạp hiện **Đã cộng số dư**, số dư tăng đúng 5.000đ và **Admin → Giao dịch SePay** hiển thị cùng mã. Lịch sử gửi trên SePay phải có HTTP `201`.
+4. Có thể chọn **Gửi lại** cùng giao dịch trong **Lịch sử gửi**. Số dư vẫn chỉ tăng một lần cho ID giao dịch đó.
+5. Khi kết quả đúng, đặt `SEPAY_TOPUP_MODE=public` trên Render để mở cho khách đã đăng nhập. Đặt lại `off` để tạm dừng tạo khoản nạp mới. Webhook vẫn ghi nhận các khoản đã tạo khi còn cấu hình ngân hàng và khóa.
 
 Nếu webhook chưa đến, kiểm tra **Lịch sử gửi** trên SePay. Render Free có thể mất khoảng một phút để thức dậy, nên bật retry và gửi lại thủ công nếu các lần gửi đều thất bại. Nếu Admin hiển thị **Chờ đối soát**, so sánh mã chuyển khoản, mã tham chiếu và số tiền thực nhận với biên lai trước khi xử lý với khách. [Retry của SePay](https://developer.sepay.vn/vi/sepay-webhooks/xu-ly-loi) · [Giới hạn Render Free](https://render.com/docs/free)
 
@@ -50,4 +53,4 @@ Chạy từ thư mục dự án với Firebase CLI và JDK 21 trở lên.
 firebase emulators:exec --only firestore,auth --project demo-chungsuclq "npm --prefix backend test"
 ```
 
-Các kiểm thử tạo tài khoản và giao dịch trong Emulator, gọi HTTP qua Express và xác minh Firestore đã lưu đúng biên nhận, trạng thái thanh toán và hàng chờ.
+Các kiểm thử tạo tài khoản và giao dịch trong Emulator, gọi HTTP qua Express rồi kiểm tra biên nhận, số dư, các lần gửi trùng và việc mua gói bằng số dư vừa nạp.

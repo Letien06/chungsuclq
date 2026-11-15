@@ -168,20 +168,6 @@
   font-size: 15px;
 }
 
-.inlineTopup {
-  background: transparent;
-  color: var(--accent-orange);
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 106, 0, 0.5);
-}
-
-.inlineTopup:hover {
-  background: rgba(255, 106, 0, 0.2);
-}
-
 .ctaButton {
   width: 100%;
   display: flex;
@@ -240,16 +226,6 @@
   opacity: 0.65;
   cursor: wait;
   transform: none;
-}
-
-.walletButton {
-  background: #1b2638;
-  border-color: #38475d;
-  box-shadow: none;
-}
-
-.walletButton:hover {
-  box-shadow: none;
 }
 
 /* On phones the checkout summary stays in the document flow so it can be

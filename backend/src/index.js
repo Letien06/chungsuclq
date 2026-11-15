@@ -158,7 +158,7 @@ app.get('/api/account/balance', requireFirebaseUser, async (req, res) => {
   try {
     const snap = await require('firebase-admin/firestore').getFirestore()
       .collection('user_balances').doc(req.user.uid).get();
-    res.json({ balance: Number(snap.exists ? snap.data().balance || 0 : 0) });
+    res.set('Cache-Control', 'no-store').json({ balance: Number(snap.exists ? snap.data().balance || 0 : 0) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

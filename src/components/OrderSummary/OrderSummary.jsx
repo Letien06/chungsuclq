@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { QuantitySelector } from '../QuantitySelector/QuantitySelector';
-import { CreditCard, ShoppingCart, Zap, AlertCircle, QrCode } from 'lucide-react';
+import { CreditCard, ShoppingCart, Zap, AlertCircle } from 'lucide-react';
 import styles from './OrderSummary.module.css';
 
 export const OrderSummary = () => {
@@ -11,7 +11,6 @@ export const OrderSummary = () => {
     effectiveQty,
     totalPrice,
     totalBi,
-    sepayAvailable,
     isSubmitting,
     handleOrderSubmit,
     openModal
@@ -19,7 +18,6 @@ export const OrderSummary = () => {
 
   const signedIn = Boolean(user?.uid);
   const isBalanceEnough = signedIn && user.balance >= totalPrice;
-  const showSepay = signedIn && sepayAvailable && totalPrice > 0;
 
   return (
     <div className={styles.summaryCard}>
@@ -80,21 +78,10 @@ export const OrderSummary = () => {
       {signedIn && (
         <div className={styles.balanceStatus}>
           <span>Số dư hiện tại: <strong>{user.balance.toLocaleString('vi-VN')}đ</strong></span>
-          {!isBalanceEnough && !showSepay && (
-            <button className={styles.inlineTopup} onClick={() => openModal('topup')}>
-              + Nạp thêm
-            </button>
-          )}
         </div>
       )}
 
       <div className={styles.checkoutActions}>
-        {showSepay && (
-          <button type="button" className={styles.ctaButton} disabled={isSubmitting} onClick={() => handleOrderSubmit('sepay')}>
-            <QrCode size={18} />
-            {isSubmitting ? 'Đang tạo đơn…' : 'Chuyển khoản qua SePay'}
-          </button>
-        )}
         {!signedIn ? (
           <button type="button" className={styles.ctaButton} onClick={() => openModal('login')}>
             <ShoppingCart size={18} />
@@ -103,14 +90,14 @@ export const OrderSummary = () => {
         ) : isBalanceEnough ? (
           <button
             type="button"
-            className={`${styles.ctaButton} ${showSepay ? styles.walletButton : styles.payNowBtn}`}
+            className={`${styles.ctaButton} ${styles.payNowBtn}`}
             disabled={isSubmitting}
-            onClick={() => handleOrderSubmit('balance')}
+            onClick={handleOrderSubmit}
           >
             <Zap size={18} />
             {isSubmitting ? 'Đang gửi đơn…' : totalPrice === 0 ? 'Đặt gói miễn phí' : 'Thanh toán bằng số dư'}
           </button>
-        ) : !showSepay && (
+        ) : (
           <button
             type="button"
             className={`${styles.ctaButton} ${styles.needTopupBtn}`}

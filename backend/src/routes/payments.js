@@ -1,20 +1,63 @@
 const express = require('express');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { getBearerToken, requireAdminGoogleUser } = require('../middleware/firebaseAuth');
+const { getBearerToken, requireFirebaseUser, requireAdminGoogleUser } = require('../middleware/firebaseAuth');
+const { orderRateLimit } = require('../middleware/orderRateLimit');
 const config = require('../config');
-const { getPaymentConfig, isReceiverConfigured, canCreateSepayOrder, verifySignature, recordTransfer } = require('../services/sepay');
+const {
+  getPaymentConfig, isReceiverConfigured, canCreateSepayOrder, canCreateTopUp, verifySignature, recordTransfer, WALLET_TOPUPS,
+} = require('../services/sepay');
+const { TOP_UP_AMOUNTS, createTopUp, toPublicTopUp } = require('../services/walletTopups');
 const router = express.Router();
 
 router.get('/config', async (req, res) => {
   const paymentConfig = getPaymentConfig();
   const token = getBearerToken(req);
   let user = null;
-  if (token && paymentConfig.checkoutMode === 'admin' && isReceiverConfigured(paymentConfig)) {
+  if (token && [paymentConfig.checkoutMode, paymentConfig.topUpMode].includes('admin') && isReceiverConfigured(paymentConfig)) {
     try { user = await getAuth().verifyIdToken(token); }
     catch { /* Preview is available only to verified administrators. */ }
   }
-  res.set('Cache-Control', 'no-store').json({ enabled: canCreateSepayOrder(paymentConfig, user, config.adminGoogleEmails) });
+  res.set('Cache-Control', 'no-store').json({
+    enabled: canCreateSepayOrder(paymentConfig, user, config.adminGoogleEmails),
+    topUp: { enabled: canCreateTopUp(paymentConfig, user, config.adminGoogleEmails), amounts: TOP_UP_AMOUNTS },
+  });
+});
+
+router.post('/topups', requireFirebaseUser, orderRateLimit, express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    const entry = await createTopUp(getFirestore(), req.user, req.body, getPaymentConfig(), FieldValue.serverTimestamp());
+    res.set('Cache-Control', 'no-store').status(entry.duplicate ? 200 : 201).json(toPublicTopUp(entry.id, entry));
+  } catch (error) {
+    if (!error.status) console.error('[SePay] Could not create top-up:', error.code || 'internal');
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Chưa tạo được mã QR. Vui lòng thử lại.' });
+  }
+});
+
+router.get('/topups', requireFirebaseUser, async (req, res) => {
+  try {
+    const snapshot = await getFirestore().collection(WALLET_TOPUPS)
+      .where('userId', '==', req.user.uid)
+      .orderBy('createdAt', 'desc').limit(10).get();
+    res.set('Cache-Control', 'no-store').json({
+      topUps: snapshot.docs.map(doc => toPublicTopUp(doc.id, doc.data())),
+    });
+  } catch {
+    res.status(500).json({ error: 'Chưa tải được lịch sử nạp tiền.' });
+  }
+});
+
+router.get('/topups/:id', requireFirebaseUser, async (req, res) => {
+  const { id } = req.params;
+  if (!/^[A-F0-9]{20}$/.test(id)) return res.status(404).json({ error: 'Không tìm thấy khoản nạp.' });
+  try {
+    const snapshot = await getFirestore().collection(WALLET_TOPUPS).doc(id).get();
+    const topUp = snapshot.data();
+    if (topUp?.userId !== req.user.uid) return res.status(404).json({ error: 'Không tìm thấy khoản nạp.' });
+    return res.set('Cache-Control', 'no-store').json(toPublicTopUp(id, topUp));
+  } catch {
+    return res.status(500).json({ error: 'Chưa cập nhật được khoản nạp.' });
+  }
 });
 
 router.post('/sepay/webhook', express.raw({ type: 'application/json', limit: '32kb', inflate: false }), async (req, res) => {

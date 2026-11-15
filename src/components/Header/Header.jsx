@@ -40,7 +40,6 @@ export const Header = () => {
           <button className={styles.navItem} onClick={() => openModal('topup')}>
             <CreditCard size={18} className={styles.navIcon} />
             <span>NẠP TIỀN</span>
-            <span className={styles.navHotBadge}>+Khuyến mãi</span>
           </button>
 
           <button className={styles.navItem} onClick={() => openModal('history')}>

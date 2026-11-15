@@ -36,7 +36,8 @@ before(async () => {
     assert.match(process.env[key] || '', /^127\.0\.0\.1:\d+$|^localhost:\d+$/, `Run this suite with a local ${key}.`);
   }
   Object.assign(process.env, {
-    SEPAY_CHECKOUT_MODE: 'public',
+    SEPAY_ORDER_CHECKOUT_MODE: 'public',
+    SEPAY_TOPUP_MODE: 'public',
     SEPAY_ACCOUNT_NUMBER: accountNumber,
     SEPAY_ACCOUNT_NAME: 'TAI KHOAN GIA LAP',
     SEPAY_WEBHOOK_SECRET: secret,
@@ -117,13 +118,13 @@ function webhook(payload, { key = secret, timestamp = Math.floor(Date.now() / 10
 
 test('only signed-in customers can order, and rollout mode gates new checkouts', async () => {
   assert.equal((await request('/orders/sepay', { body: {} })).status, 401);
-  process.env.SEPAY_CHECKOUT_MODE = 'admin';
+  process.env.SEPAY_ORDER_CHECKOUT_MODE = 'admin';
   try {
-    assert.deepEqual((await request('/payments/config', { user: customer })).data, { enabled: false });
-    assert.deepEqual((await request('/payments/config', { user: admin })).data, { enabled: true });
+    assert.equal((await request('/payments/config', { user: customer })).data.enabled, false);
+    assert.equal((await request('/payments/config', { user: admin })).data.enabled, true);
     assert.equal((await payOrder()).status, 503);
   } finally {
-    process.env.SEPAY_CHECKOUT_MODE = 'public';
+    process.env.SEPAY_ORDER_CHECKOUT_MODE = 'public';
   }
   assert.equal((await request('/payments/transactions', { user: customer })).status, 403);
 });
@@ -209,14 +210,14 @@ test('one transfer releases every invite code in the bulk order atomically', asy
   assert.equal((await jobs()).size, 0);
 
   // The merchant can pause new checkouts while waiting transfers still clear.
-  process.env.SEPAY_CHECKOUT_MODE = 'off';
+  process.env.SEPAY_ORDER_CHECKOUT_MODE = 'off';
   try {
     const incoming = transfer({ id: 10006, order });
     const results = await Promise.all([webhook(incoming), webhook(incoming)]);
     assert.ok(results.every(result => result.status === 201));
     assert.equal(results.filter(result => result.data.duplicate).length, 1);
   } finally {
-    process.env.SEPAY_CHECKOUT_MODE = 'public';
+    process.env.SEPAY_ORDER_CHECKOUT_MODE = 'public';
   }
 
   assert.equal((await orderStatus(order.orderId)).data.status, 'submitted');
@@ -237,4 +238,119 @@ test('wallet orders retain the existing balance and fulfillment flow', async () 
   assert.equal(result.data.paymentMethod, 'balance');
   assert.equal(result.data.status, 'queued');
   assert.equal(result.data.payment, null);
+});
+
+function requestTopUp(body = {}, user = customer) {
+  return request('/payments/topups', {
+    user, body: { amount: 5000, clientRequestId: randomUUID(), ...body },
+  });
+}
+
+const walletBalance = async (user) => (await db.collection('user_balances').doc(user.uid).get()).data()?.balance ?? 0;
+
+test('top-up availability inherits the existing Admin preview and keeps direct checkout off', async () => {
+  assert.equal((await request('/payments/topups', { body: {} })).status, 401);
+  delete process.env.SEPAY_TOPUP_MODE;
+  delete process.env.SEPAY_ORDER_CHECKOUT_MODE;
+  process.env.SEPAY_CHECKOUT_MODE = 'admin';
+  try {
+    const { data } = await request('/payments/config', { user: admin });
+    assert.equal(data.enabled, false);
+    assert.equal(data.topUp.enabled, true);
+    assert.ok(data.topUp.amounts.includes(5000));
+    assert.equal((await request('/payments/config', { user: customer })).data.topUp.enabled, false);
+    assert.equal((await requestTopUp()).status, 503);
+    assert.equal((await requestTopUp({}, admin)).status, 201);
+  } finally {
+    process.env.SEPAY_TOPUP_MODE = 'public';
+    process.env.SEPAY_ORDER_CHECKOUT_MODE = 'public';
+    delete process.env.SEPAY_CHECKOUT_MODE;
+  }
+});
+
+test('a correct transfer credits its owning wallet once, even on simultaneous webhook retries', async () => {
+  const beforeBalance = await walletBalance(customer);
+  const requestId = randomUUID();
+  assert.equal((await requestTopUp({ amount: 1 })).status, 400);
+  const first = await requestTopUp({ clientRequestId: requestId });
+  assert.equal(first.status, 201);
+  const topUp = first.data;
+  assert.equal(topUp.status, 'awaiting_transfer');
+  assert.match(topUp.payment.code, /^UNGHO[A-F0-9]{20}$/);
+  assert.equal(topUp.payment.content, topUp.payment.code + ' customer');
+  const qr = new URL(topUp.payment.qrUrl);
+  assert.equal(qr.searchParams.get('amount'), '5000');
+  assert.equal(qr.searchParams.get('addInfo'), topUp.payment.content);
+  assert.equal((await requestTopUp({ clientRequestId: requestId })).data.id, topUp.id);
+  assert.equal((await requestTopUp({ clientRequestId: requestId, amount: 20000 })).status, 409);
+  assert.equal(await walletBalance(customer), beforeBalance);
+  assert.equal((await request(`/payments/topups/${topUp.id}`, { user: admin })).status, 404);
+  assert.ok((await request('/payments/topups', { user: customer })).data.topUps.some(entry => entry.id === topUp.id));
+
+  const incoming = transfer({ id: 20001, content: topUp.payment.content });
+  assert.equal((await webhook(incoming, { key: randomBytes(32).toString('hex') })).status, 401);
+  const results = await Promise.all([webhook(incoming), webhook(incoming)]);
+  assert.ok(results.every(result => result.status === 201 && result.data.status === 'matched'));
+  assert.equal(results.filter(result => result.data.duplicate).length, 1);
+  assert.equal(await walletBalance(customer), beforeBalance + 5000);
+  assert.equal(await walletBalance(admin), 0);
+
+  const credited = (await request(`/payments/topups/${topUp.id}`, { user: customer })).data;
+  assert.equal(credited.status, 'credited');
+  assert.ok(credited.creditedAt);
+  const receipt = (await db.collection('payment_transactions').doc('sepay_20001').get()).data();
+  assert.equal(receipt.kind, 'wallet_topup');
+  assert.equal(receipt.topUpId, topUp.id);
+  assert.equal(receipt.status, 'matched');
+  const secondPayment = await webhook({ ...incoming, id: 20002 });
+  assert.equal(secondPayment.data.status, 'pending_review');
+  assert.equal(await walletBalance(customer), beforeBalance + 5000);
+});
+
+test('mismatched bank, amount and old username-only references stay in reconciliation', async () => {
+  const beforeBalance = await walletBalance(customer);
+  const { data: topUp } = await requestTopUp({ amount: 20000 });
+  const incoming = transfer({ id: 20003, content: topUp.payment.content, transferAmount: 20000 });
+  assert.equal((await webhook({ ...incoming, transferAmount: 19999 })).data.status, 'pending_review');
+  const waiting = (await request(`/payments/topups/${topUp.id}`, { user: customer })).data;
+  assert.equal(waiting.status, 'pending_review');
+  assert.equal(waiting.reviewReason, 'amount_mismatch');
+  assert.equal((await webhook({ ...incoming, id: 20004, transferAmount: 20001 })).data.status, 'pending_review');
+  assert.equal((await webhook({ ...incoming, id: 20005, accountNumber: '0000008421' })).data.status, 'pending_review');
+  assert.equal((await webhook({ ...incoming, id: 20006, content: 'UNGHO customer' })).data.status, 'pending_review');
+  assert.equal(await walletBalance(customer), beforeBalance);
+
+  process.env.SEPAY_TOPUP_MODE = 'off';
+  try {
+    assert.equal((await requestTopUp()).status, 503);
+    assert.equal((await webhook({ ...incoming, id: 20007 })).data.status, 'matched');
+  } finally {
+    process.env.SEPAY_TOPUP_MODE = 'public';
+  }
+  assert.equal(await walletBalance(customer), beforeBalance + 20000);
+});
+
+test('a newly funded wallet can buy the existing ticket package', async () => {
+  const wallet = db.collection('user_balances').doc(admin.uid);
+  assert.equal((await wallet.get()).exists, false);
+  const { data: topUp } = await requestTopUp({}, admin);
+  assert.equal((await webhook(transfer({ id: 20009, content: topUp.payment.content }))).data.status, 'matched');
+  assert.equal(await walletBalance(admin), 5000);
+  const purchase = await request('/orders', {
+    user: admin,
+    body: { chungSucCode: 'Hello12345', packageId: 'tickets', quantity: 1 },
+  });
+  assert.equal(purchase.status, 201);
+  assert.equal(purchase.data.balanceAfter, 0);
+  assert.equal(purchase.data.status, 'queued');
+  assert.equal(await walletBalance(admin), 0);
+});
+
+test('a wallet with an invalid balance sends the transfer to reconciliation', async () => {
+  await db.collection('user_balances').doc(customer.uid).update({ balance: 5.5 });
+  const { data: topUp } = await requestTopUp();
+  const result = await webhook(transfer({ id: 20010, content: topUp.payment.content }));
+  assert.equal(result.data.status, 'pending_review');
+  assert.equal(await walletBalance(customer), 5.5);
+  assert.equal((await request(`/payments/topups/${topUp.id}`, { user: customer })).data.reviewReason, 'invalid_wallet_balance');
 });
