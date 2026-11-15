@@ -175,8 +175,6 @@ export const BANK_PAYMENT_INFO = {
   accountNumber: '999988886666',
   accountName: 'NGUYEN VAN CHUNG SUC',
   transferPrefix: 'UNGHO',
-  momoPhone: '0988776655',
-  momoName: 'NGUYEN VAN CHUNG SUC'
 };
 
 export const SAMPLE_HISTORIES = [

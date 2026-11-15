@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, CreditCard, QrCode, Smartphone, X } from 'lucide-react';
+import { Check, Copy, CreditCard, QrCode, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import * as api from '../../services/api';
 import styles from './TopUpModal.module.css';
@@ -109,8 +109,7 @@ function AmountSelector({ amounts, selectedAmount, onSelect, disabled }) {
   );
 }
 
-function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance }) {
-  const [method, setMethod] = useState('bank');
+function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
   const [selectedAmount, setSelectedAmount] = useState(20000);
   const [topUpOptions, setTopUpOptions] = useState(null);
   const [history, setHistory] = useState([]);
@@ -125,7 +124,6 @@ function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance })
   const attempt = useRef(null);
   const creating = useRef(false);
   const pendingId = topUp && topUp.status !== 'credited' ? topUp.id : null;
-  const canUseMomo = Boolean(paymentInfo?.momoPhone && paymentInfo?.momoName);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -216,35 +214,10 @@ function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance })
 
   if (!visible) return null;
 
-  const amounts = topUpOptions?.amounts?.length ? topUpOptions.amounts : [20000, 30000, 50000, 100000, 180000, 200000, 500000];
   const transfer = topUp?.payment;
   return (
     <TopUpFrame closeModal={closeModal}>
-      {canUseMomo && (
-        <div className={styles.methodTabs}>
-          <button type="button" aria-pressed={method === 'bank'} className={`${styles.methodBtn} ${method === 'bank' ? styles.methodActive : ''}`} onClick={() => setMethod('bank')}>
-            <QrCode size={16} /> Chuyển khoản SePay
-          </button>
-          <button type="button" aria-pressed={method === 'momo'} className={`${styles.methodBtn} ${method === 'momo' ? styles.methodActive : ''}`} onClick={() => setMethod('momo')}>
-            <Smartphone size={16} /> Ví MoMo
-          </button>
-        </div>
-      )}
-
-      {method === 'momo' && canUseMomo ? (
-        <>
-          <p className={styles.muted}>Khoản nạp MoMo được quản trị viên xác nhận.</p>
-          <AmountSelector amounts={amounts} selectedAmount={selectedAmount} onSelect={setSelectedAmount} />
-          <div className={styles.contentBox}>
-            <div className={styles.infoSide}>
-              <TransferField label="Người nhận" value={paymentInfo.momoName} />
-              <TransferField label="Số điện thoại" value={paymentInfo.momoPhone} copyText={paymentInfo.momoPhone} />
-              <TransferField label="Số tiền" value={money(selectedAmount)} />
-              <TransferField label="Nội dung chuyển khoản" value={`UNGHO ${user.username}`} copyText={`UNGHO ${user.username}`} />
-            </div>
-          </div>
-        </>
-      ) : topUp ? (
+      {topUp ? (
         <>
           <div className={`${styles.receiptStatus} ${topUp.status === 'credited' ? styles.receiptSuccess : ''}`} role="status">
             <strong>{statusLabels[topUp.status]}</strong>
@@ -283,7 +256,7 @@ function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance })
       ) : topUpOptions?.enabled ? (
         <>
           <p className={styles.muted}>Chuyển khoản qua SePay để tự cộng số dư.</p>
-          <AmountSelector amounts={amounts} selectedAmount={selectedAmount} onSelect={setSelectedAmount} disabled={busy} />
+          <AmountSelector amounts={topUpOptions.amounts} selectedAmount={selectedAmount} onSelect={setSelectedAmount} disabled={busy} />
           <button type="button" className={styles.createQr} disabled={busy} onClick={makeQr}>
             <QrCode size={18} /> {busy ? 'Đang tạo mã…' : 'Tạo mã QR'}
           </button>
@@ -296,7 +269,7 @@ function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance })
         </div>
       )}
 
-      {method === 'bank' && history.some(item => item.id !== topUp?.id) && (
+      {history.some(item => item.id !== topUp?.id) && (
         <div className={styles.recent}>
           <h3>Khoản nạp gần đây</h3>
           {history.filter(item => item.id !== topUp?.id).map(item => (
@@ -325,10 +298,10 @@ function WalletTopUp({ user, visible, closeModal, paymentInfo, refreshBalance })
 }
 
 export function TopUpModal() {
-  const { activeModal, closeModal, openModal, user, paymentInfo, refreshBalance } = useApp();
+  const { activeModal, closeModal, openModal, user, refreshBalance } = useApp();
   const visible = activeModal === 'topup';
   if (user?.uid) {
-    return <WalletTopUp key={user.uid} user={user} visible={visible} closeModal={closeModal} paymentInfo={paymentInfo} refreshBalance={refreshBalance} />;
+    return <WalletTopUp key={user.uid} user={user} visible={visible} closeModal={closeModal} refreshBalance={refreshBalance} />;
   }
   if (!visible) return null;
   return (

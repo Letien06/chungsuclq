@@ -139,12 +139,6 @@ export async function getPublicSiteInfo() {
   return apiRequest('/site-info');
 }
 
-// Payment details are intentionally public because customers need them to
-// make a transfer. The backend endpoint exposes only the payment fields.
-export async function getPublicPaymentInfo() {
-  return apiRequest('/payment-info');
-}
-
 export async function updateSettings(packages) {
   return apiRequest('/settings', {
     method: 'PUT',

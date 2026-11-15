@@ -1183,7 +1183,7 @@ export function AdminPage() {
                 </div>
                 {[
                   ['accountNumber', 'Số tài khoản'], ['accountName', 'Chủ tài khoản'],
-                  ['transferPrefix', 'Tiền tố nội dung CK'], ['momoPhone', 'Số điện thoại MoMo'], ['momoName', 'Tên người nhận MoMo'],
+                  ['transferPrefix', 'Tiền tố nội dung CK'],
                 ].map(([key, label]) => (
                   <div className={styles.settingsRow} key={key}>
                     <label htmlFor={`payment-${key}`}>{label}:</label>

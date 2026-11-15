@@ -46,11 +46,13 @@ router.get('/', async (req, res) => {
 router.put('/payment-info', async (req, res) => {
   try {
     const paymentInfo = req.body;
-    const required = ['bankCode', 'bankName', 'accountNumber', 'accountName', 'momoPhone', 'momoName'];
+    const required = ['bankCode', 'bankName', 'accountNumber', 'accountName'];
     if (!paymentInfo || typeof paymentInfo !== 'object' || required.some((key) => !String(paymentInfo[key] || '').trim())) {
       return res.status(400).json({ error: 'Thiếu thông tin tài khoản thanh toán bắt buộc' });
     }
-    const normalized = Object.fromEntries(Object.entries(paymentInfo).map(([key, value]) => [key, String(value || '').trim()]));
+    const fields = Object.keys(config.defaultPaymentInfo);
+    const normalized = Object.fromEntries(fields.filter(key => Object.hasOwn(paymentInfo, key))
+      .map(key => [key, String(paymentInfo[key] || '').trim()]));
     normalized.bankCode = normalized.bankCode.toUpperCase();
     await getFirestore().collection('settings').doc('payment_info').set(normalized, { merge: true });
     res.json({ success: true, paymentInfo: normalized });

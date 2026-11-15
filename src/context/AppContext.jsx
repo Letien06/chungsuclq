@@ -239,7 +239,6 @@ export const AppProvider = ({ children }) => {
     zaloUrl: 'https://zalo.me',
     supportHotline: '0988.776.655',
   });
-  const [paymentInfo, setPaymentInfo] = useState(null);
 
   useEffect(() => {
     const fallbackTitle = `${siteInfo?.brandPrimary || 'CHUNGSUC'}${siteInfo?.brandAccent || 'LIENQUAN'}${siteInfo?.brandDomain || '.COM'} - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc`;
@@ -254,8 +253,7 @@ export const AppProvider = ({ children }) => {
     Promise.allSettled([
       api.getPublicPackages(),
       api.getPublicSiteInfo(),
-      api.getPublicPaymentInfo(),
-    ]).then(([packagesResult, siteResult, paymentResult]) => {
+    ]).then(([packagesResult, siteResult]) => {
       if (cancelled) return;
 
       if (packagesResult.status === 'fulfilled') {
@@ -277,11 +275,6 @@ export const AppProvider = ({ children }) => {
         console.warn('Could not load public site info, using defaults:', siteResult.reason);
       }
 
-      if (paymentResult.status === 'fulfilled' && paymentResult.value?.paymentInfo) {
-        setPaymentInfo(paymentResult.value.paymentInfo);
-      } else if (paymentResult.status === 'rejected') {
-        console.warn('Could not load public payment info:', paymentResult.reason);
-      }
       setPublicConfigReady(true);
     });
 
@@ -482,7 +475,6 @@ export const AppProvider = ({ children }) => {
         logout,
         packages,
         siteInfo,
-        paymentInfo,
         selectedPackageId,
         setSelectedPackageId,
         currentPackage,

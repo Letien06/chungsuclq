@@ -35,7 +35,7 @@ const toPublicSiteInfo = (value) => PUBLIC_SITE_INFO_KEYS.reduce((result, key) =
 }, {});
 const PUBLIC_PAYMENT_INFO_KEYS = [
   'bankCode', 'bankName', 'accountNumber', 'accountName',
-  'transferPrefix', 'momoPhone', 'momoName',
+  'transferPrefix',
 ];
 const toPublicPaymentInfo = (value) => PUBLIC_PAYMENT_INFO_KEYS.reduce((result, key) => {
   if (value && value[key] !== undefined) result[key] = value[key];

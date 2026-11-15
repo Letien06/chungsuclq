@@ -140,8 +140,6 @@ const config = {
     accountNumber: '999988886666',
     accountName: 'NGUYEN VAN CHUNG SUC',
     transferPrefix: 'UNGHO',
-    momoPhone: '0988776655',
-    momoName: 'NGUYEN VAN CHUNG SUC',
   },
   // Never fall back to a published/default password in production.
   adminPassword: process.env.ADMIN_PASSWORD || '',
