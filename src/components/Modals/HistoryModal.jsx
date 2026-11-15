@@ -35,7 +35,7 @@ export const HistoryModal = () => {
         <div className={styles.header}>
           <div className={styles.titleBox}>
             <History size={20} className={styles.titleIcon} />
-            <h3 className={styles.title}>LỊCH SỬ CÀY SỰ KIỆN</h3>
+            <h3 className={styles.title}>Đơn hàng của tôi</h3>
           </div>
           <span className={styles.totalOrdersCount}>{orderHistory.length} đơn hàng</span>
         </div>

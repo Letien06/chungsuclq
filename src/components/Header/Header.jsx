@@ -44,7 +44,7 @@ export const Header = () => {
 
           <button className={styles.navItem} onClick={() => openModal('history')}>
             <History size={18} className={styles.navIcon} />
-            <span>TIN TỨC</span>
+            <span>ĐƠN HÀNG</span>
           </button>
 
           <button className={styles.navItem} onClick={() => openModal('guide')}>
@@ -174,7 +174,7 @@ export const Header = () => {
               }}
             >
               <History size={18} />
-              <span>Lịch Sử Cày Sự Kiện</span>
+              <span>Đơn hàng</span>
             </button>
             <button
               className={styles.mobileNavItem}

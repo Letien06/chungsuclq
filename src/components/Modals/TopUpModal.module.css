@@ -317,6 +317,47 @@
 .historyRow:hover { background: #21324c; }
 .historyRow small { display: block; font-size: 11px; color: #abbbd1; }
 
+.successDialog {
+  width: min(calc(100% - 32px), 400px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: clamp(18px, 5vw, 28px);
+  border: 1px solid #2c5147;
+  border-radius: var(--radius-lg);
+  background: #111827;
+  color: #f1f5f9;
+  text-align: center;
+  overflow-y: auto;
+}
+
+.successDialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+
+.successIcon {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: #153930;
+  color: #86efac;
+}
+
+.successDialog h2 {
+  font-size: clamp(18px, 5vw, 22px);
+}
+
+.successDialog p {
+  margin: 10px 0 18px;
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.successDialog p strong { color: #86efac; }
+.successDialog button { width: 100%; }
+
 @media (prefers-reduced-motion: reduce) {
   .overlay, .modal { animation: none; }
 }

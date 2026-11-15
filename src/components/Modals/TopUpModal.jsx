@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, CreditCard, QrCode, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import * as api from '../../services/api';
@@ -10,6 +10,30 @@ const statusLabels = {
   pending_review: 'Chờ đối soát',
   credited: 'Đã cộng số dư',
 };
+
+function TopUpSuccessDialog({ amount, onDismiss }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={styles.successDialog}
+      aria-labelledby="top-up-success-title"
+      aria-describedby="top-up-success-amount"
+      onCancel={(event) => { event.preventDefault(); onDismiss(); }}
+    >
+      <div className={styles.successIcon}><Check size={30} aria-hidden="true" /></div>
+      <h2 id="top-up-success-title">Nạp tiền thành công</h2>
+      <p id="top-up-success-amount">Đã cộng <strong>{money(amount)}</strong> vào số dư của bạn.</p>
+      <button type="button" className={styles.createQr} onClick={onDismiss}>Đóng</button>
+    </dialog>
+  );
+}
 
 function TopUpFrame({ children, closeModal }) {
   const closeButton = useRef(null);
@@ -119,11 +143,38 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
   const [createIssue, setCreateIssue] = useState('');
   const [pollIssue, setPollIssue] = useState('');
   const [balanceIssue, setBalanceIssue] = useState(false);
+  const [successReceipt, setSuccessReceipt] = useState(null);
   const [reload, setReload] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const attempt = useRef(null);
   const creating = useRef(false);
-  const pendingId = topUp && topUp.status !== 'credited' ? topUp.id : null;
+  const announcedTopUps = useRef(new Set());
+  const pendingKey = `cslq_pending_topup_${user.uid}`;
+  const [pendingId, setPendingId] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(pendingKey);
+      return /^[A-F0-9]{20}$/.test(saved || '') ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const watchTopUp = useCallback((id) => {
+    setPendingId(id);
+    try {
+      if (id) sessionStorage.setItem(pendingKey, id);
+      else sessionStorage.removeItem(pendingKey);
+    } catch { /* The current page can still watch the transfer. */ }
+  }, [pendingKey]);
+
+  const announceTopUp = useCallback((receipt) => {
+    const announced = announcedTopUps.current;
+    if (receipt.status !== 'credited' || announced.has(receipt.id)) return;
+    announced.add(receipt.id);
+    setSuccessReceipt(receipt);
+    setBalanceIssue(false);
+    refreshBalance().catch(() => setBalanceIssue(true));
+  }, [refreshBalance]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -162,8 +213,8 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
         setHistory(items => items.map(item => item.id === next.id ? next : item));
         setPollIssue('');
         if (next.status === 'credited') {
-          setBalanceIssue(false);
-          refreshBalance().catch(() => setBalanceIssue(true));
+          watchTopUp(null);
+          announceTopUp(next);
           return;
         }
       } catch {
@@ -184,7 +235,7 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', wake);
     };
-  }, [pendingId, visible, refresh, refreshBalance]);
+  }, [pendingId, visible, refresh, watchTopUp, announceTopUp]);
 
   const makeQr = async () => {
     if (creating.current || !topUpOptions?.enabled) return;
@@ -203,6 +254,8 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
       const result = await api.createTopUp(selectedAmount, attempt.current.id);
       setTopUp(result);
       setHistory(items => [result, ...items.filter(item => item.id !== result.id)].slice(0, 10));
+      if (result.status === 'credited') announceTopUp(result);
+      else watchTopUp(result.id);
       attempt.current = null;
     } catch (error) {
       setCreateIssue(error.message || 'Chưa tạo được QR.');
@@ -212,6 +265,17 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
     }
   };
 
+  if (successReceipt) {
+    return (
+      <TopUpSuccessDialog
+        amount={successReceipt.amount}
+        onDismiss={() => {
+          if (visible && topUp?.id === successReceipt.id) closeModal();
+          setSuccessReceipt(null);
+        }}
+      />
+    );
+  }
   if (!visible) return null;
 
   const transfer = topUp?.payment;
@@ -281,7 +345,8 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
                 setPollIssue('');
                 setBalanceIssue(false);
                 setTopUp(item);
-                if (item.status === 'credited') refreshBalance().catch(() => setBalanceIssue(true));
+                if (item.status !== 'credited') watchTopUp(item.id);
+                else refreshBalance().catch(() => setBalanceIssue(true));
               }}
             >
               <span>
