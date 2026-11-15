@@ -8,7 +8,7 @@ Khách đăng nhập Google, chọn gói, nhập mã mời và bấm **Chuyển 
 
 ## 1. Cấu hình máy chủ Render
 
-Mở [Render Dashboard](https://dashboard.render.com/) → **chungsuclq-backend** → **Environment**. Thêm bốn biến sau và lưu để Render khởi động lại.
+Các biến dưới đây nằm trong **Environment** của dịch vụ `chungsuclq-backend`. Để lấy khóa cho bước Bảo mật trên SePay, tìm hàng `SEPAY_WEBHOOK_SECRET` và bấm **Copy value**. [Mở Environment của dịch vụ](https://dashboard.render.com/web/srv-da3somv40ujc73ca331g/env)
 
 | Biến | Giá trị |
 | --- | --- |
@@ -17,19 +17,7 @@ Mở [Render Dashboard](https://dashboard.render.com/) → **chungsuclq-backend*
 | `SEPAY_ACCOUNT_NAME` | Tên chủ tài khoản đúng như SePay hiển thị |
 | `SEPAY_WEBHOOK_SECRET` | Khóa HMAC riêng của dự án, cũng nhập ở bước Bảo mật trong SePay |
 
-Nếu dùng Windows và đã có tệp cục bộ `backend/.env.sepay.local`, chạy lệnh sau trong thư mục dự án rồi dán vào **Add from .env** trên Render.
-
-```powershell
-Get-Content -Raw backend/.env.sepay.local | Set-Clipboard
-```
-
-Để sao chép riêng khóa HMAC cho SePay mà không in ra terminal:
-
-```powershell
-(Get-Content backend/.env.sepay.local | Where-Object { $_ -like 'SEPAY_WEBHOOK_SECRET=*' }) -replace '^SEPAY_WEBHOOK_SECRET=', '' | Set-Clipboard
-```
-
-Nếu thiếu tệp cục bộ, dùng chức năng tạo Secret Key trong SePay hoặc tạo chuỗi ngẫu nhiên 32 byte bằng Node.js. Lưu cùng một giá trị ở SePay và Render. Giữ khóa ngoài GitHub, chat, Vercel và các biến có tiền tố `VITE_`.
+Nếu thiết lập lại máy chủ, tạo khóa ngẫu nhiên mới với ít nhất 32 ký tự và lưu cùng giá trị trên Render và SePay. Giữ khóa ngoài GitHub, chat, Vercel và các biến có tiền tố `VITE_`.
 
 ## 2. Thêm webhook trong SePay
 
