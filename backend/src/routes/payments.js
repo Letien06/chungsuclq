@@ -8,6 +8,7 @@ const {
   getPaymentConfig, isReceiverConfigured, canCreateSepayOrder, canCreateTopUp, verifySignature, recordTransfer, WALLET_TOPUPS,
 } = require('../services/sepay');
 const { TOP_UP_AMOUNTS, createTopUp, toPublicTopUp } = require('../services/walletTopups');
+const { PAUSED, readEventMode } = require('../services/eventMode');
 const router = express.Router();
 
 router.get('/config', async (req, res) => {
@@ -18,8 +19,13 @@ router.get('/config', async (req, res) => {
     try { user = await getAuth().verifyIdToken(token); }
     catch { /* Preview is available only to verified administrators. */ }
   }
+  let enabled = canCreateSepayOrder(paymentConfig, user, config.adminGoogleEmails);
+  if (enabled) {
+    try { enabled = await readEventMode(getFirestore()) !== PAUSED; }
+    catch { enabled = false; }
+  }
   res.set('Cache-Control', 'no-store').json({
-    enabled: canCreateSepayOrder(paymentConfig, user, config.adminGoogleEmails),
+    enabled,
     topUp: { enabled: canCreateTopUp(paymentConfig, user, config.adminGoogleEmails), amounts: TOP_UP_AMOUNTS },
   });
 });

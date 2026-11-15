@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { X, History, CheckCircle2, CircleStop, Loader2, AlertCircle, Copy, Check, Clock, Flame, QrCode } from 'lucide-react';
 import styles from './HistoryModal.module.css';
 
-const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing', 'stopping', 'provider_stopping'];
+const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_stock', 'awaiting_provider', 'provider_processing', 'stopping', 'provider_stopping'];
 
 export const HistoryModal = () => {
   const { activeModal, closeModal, orderHistory, openCheckout, addToast } = useApp();

@@ -97,6 +97,11 @@ router.post('/', requireFirebaseUser, orderRateLimit, async (req, res) => {
     };
 
     await db.runTransaction(async (transaction) => {
+      const mode = (await transaction.get(db.collection('settings').doc('event_mode'))).data()?.mode;
+      if (mode === 'paused') throw Object.assign(new Error('Sự kiện Chung Sức đang tạm dừng nhận đơn.'), { status: 409, code: 'event_paused' });
+      if (mode === 'modk8' || mode === 'qvtool') {
+        throw Object.assign(new Error('Chế độ chạy này đặt đơn qua máy chủ Render.'), { status: 503 });
+      }
       const balanceSnap = await transaction.get(balanceRef);
       const currentBalance = Math.max(0, Number(balanceSnap.exists ? balanceSnap.data().balance || 0 : 0));
       if (currentBalance < amount) {
@@ -120,7 +125,10 @@ router.post('/', requireFirebaseUser, orderRateLimit, async (req, res) => {
     });
   } catch (error) {
     console.error('[API] Create order error:', error);
-    res.status(error.code === 'INSUFFICIENT_BALANCE' ? 402 : 500).json({ error: error.message });
+    res.status(error.status || (error.code === 'INSUFFICIENT_BALANCE' ? 402 : 500)).json({
+      error: error.message,
+      ...(error.code === 'event_paused' && { code: error.code }),
+    });
   }
 });
 

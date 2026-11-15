@@ -7,6 +7,7 @@ const { usesModk8Fallback } = require('./packageCatalog');
 const { handOffToModk8 } = require('./modk8Handoff');
 const { normalizeChungSucCode } = require('./chungSucCode');
 const { stoppedOrderFields } = require('./orderStop');
+const { QVTOOL } = require('./eventMode');
 
 const LOCAL_BATCH_SIZE = 20;
 const asNumber = (value, fallback = 0) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : fallback; };
@@ -40,7 +41,7 @@ async function claimOrder(db, orderRef, leaseId) {
     const data = (await tx.get(orderRef)).data();
     if (!data || data.processingLeaseUntil > Date.now()) return null;
     if (data.paymentMethod && data.paymentStatus !== 'paid') return null;
-    const resumablePartial = data.status === 'partial' && asNumber(data.biDone) < asNumber(data.biTarget);
+    const resumable = ['partial', 'awaiting_stock'].includes(data.status) && asNumber(data.biDone) < asNumber(data.biTarget);
     const pendingBatch = ['processing', 'stopping'].includes(data.status) && data.qvtoolBatchPending === true && data.qvtoolBatchId;
     if (data.status === 'stopping' && !pendingBatch) {
       tx.update(orderRef, {
@@ -49,7 +50,7 @@ async function claimOrder(db, orderRef, leaseId) {
       });
       return null;
     }
-    if (data.status !== 'queued' && !resumablePartial && !pendingBatch) return null;
+    if (data.status !== 'queued' && !resumable && !pendingBatch) return null;
     const status = data.status === 'stopping' ? 'stopping' : 'processing';
     tx.update(orderRef, {
       status, processingLeaseId: leaseId, processingLeaseUntil: Date.now() + LEASE_MS,
@@ -101,7 +102,9 @@ async function processOrder(orderId) {
 async function processClaimedOrder(db, orderRef, order, leaseId) {
   const orderId = orderRef.id;
   const save = (patch, options) => saveProgress(db, orderRef, leaseId, patch, options);
-  const useModk8 = usesModk8Fallback(order) && order.paymentStatus === 'paid' && Boolean(order.userId);
+  const localOnly = order.fulfillmentMode === QVTOOL;
+  const useModk8 = !localOnly && usesModk8Fallback(order) && order.paymentStatus === 'paid' && Boolean(order.userId);
+  const useLocalAccounts = localOnly || useModk8;
   const inviteCode = normalizeChungSucCode(order.chungSucCode);
 
   // New orders have a snapshot even if their package was removed after checkout.
@@ -174,10 +177,14 @@ async function processClaimedOrder(db, orderRef, order, leaseId) {
     while (biDone < target && batchesProcessed < maxBatches) {
       const neededBi = Math.max(0, target - biDone);
       const calculated = firstBatch ? initialCount : Math.max(1, Math.ceil(neededBi / perAccountBi));
-      const requested = Math.min(calculated, maxAccounts - claimedOwnAccounts, useModk8 ? LOCAL_BATCH_SIZE : calculated);
+      const requested = Math.min(calculated, maxAccounts - claimedOwnAccounts, useLocalAccounts ? LOCAL_BATCH_SIZE : calculated);
       if (!requested) break;
       let accounts = await accountPool.claimAvailableAccounts(requested);
       let source = 'own';
+      if (localOnly && accounts.length === 0) {
+        const status = await save({ status: 'awaiting_stock', completedAt: null });
+        return { success: false, message: status === 'awaiting_stock' ? 'Đang chờ bổ sung acc trong kho.' : 'Đơn đã thay đổi trạng thái.' };
+      }
       if (useModk8 && accounts.length === 0) {
         const handedOff = await handOffToModk8(db, orderRef, {
           biDone, biTarget: target, successCount, failedCount, charged,
@@ -185,7 +192,7 @@ async function processClaimedOrder(db, orderRef, order, leaseId) {
         }, leaseId);
         return { success: handedOff, message: handedOff ? 'Đã chuyển đơn vào hàng chờ MODK8.' : 'Đơn đã thay đổi trạng thái.' };
       }
-      if (!useModk8 && accounts.length < requested) {
+      if (!useLocalAccounts && accounts.length < requested) {
         if (accounts.length) await accountPool.releaseAccounts(accounts.map((account) => account.id));
         accounts = [];
         source = 'stock';

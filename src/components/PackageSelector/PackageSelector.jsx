@@ -4,7 +4,7 @@ import { PackageCard } from '../PackageCard/PackageCard';
 import styles from './PackageSelector.module.css';
 
 export const PackageSelector = () => {
-  const { packages, packageLoadState, retryPackages, selectedPackageId, setSelectedPackageId } = useApp();
+  const { packages, packageLoadState, orderingPaused, retryPackages, selectedPackageId, setSelectedPackageId } = useApp();
   const loading = packageLoadState === 'loading' || packageLoadState === 'slow';
 
   const choosePackage = (id) => {
@@ -21,6 +21,8 @@ export const PackageSelector = () => {
         </div>
         <span className={styles.sectionSubtitle}>Chọn dịch vụ phù hợp với mục tiêu sự kiện của bạn</span>
       </div>
+
+      {orderingPaused && <p className={styles.loadStatus} role="status">Sự kiện Chung Sức đang tạm dừng nhận đơn.</p>}
 
       {loading && (
         <p className={styles.loadStatus} role="status">

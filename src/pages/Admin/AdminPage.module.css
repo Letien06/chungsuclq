@@ -571,6 +571,65 @@
   margin-bottom: 12px;
 }
 
+.eventModePanel {
+  margin-bottom: 20px;
+}
+
+.eventModePanel .subTitle {
+  margin-top: 0;
+}
+
+.eventModeOptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.eventModeButton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 12px;
+  color: #f1f5f9;
+  text-align: left;
+  background: #182234;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.eventModeButton[aria-pressed='true'] {
+  border-color: #f59e0b;
+  background: #362816;
+}
+
+.eventModeButton:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.eventModeButton > span {
+  grid-column: 1 / -1;
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.eventModeNotice {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.eventModeNotice[role='alert'] {
+  color: #fca5a5;
+}
+
+@media (max-width: 620px) {
+  .eventModeOptions { grid-template-columns: 1fr; }
+}
+
 .packageCardActions {
   display: flex;
   align-items: center;

@@ -61,6 +61,7 @@ before(async () => {
   const { requireAdminGoogleUser } = require('../src/middleware/firebaseAuth');
   app.use('/api/admin/modk8', requireAdminGoogleUser(config), require('../src/routes/modk8'));
   app.use('/api/admin/orders', requireAdminGoogleUser(config), require('../src/routes/adminOrders'));
+  app.use('/api/admin/event-mode', requireAdminGoogleUser(config), require('../src/routes/eventMode'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -623,4 +624,161 @@ test('a submitted MODK8 order can record external tickets when the admin confirm
   assert.equal((await action('finish_stop', 20)).data.order.done, 64);
   assert.equal((await orderStatus(order.id)).data.biDone, 64);
   assert.equal((await request('/admin/modk8/orders', { user: admin })).data.orders.some(item => item.id === order.id), false);
+});
+
+const eventModePath = '/admin/event-mode';
+const setMode = (mode, user = admin) => request(eventModePath, { user, method: 'PUT', body: { mode } });
+const clearMode = () => db.collection('settings').doc('event_mode').delete();
+
+async function eventBuyer(name) {
+  const buyer = await createUser(`${name}@example.test`);
+  await db.collection('user_balances').doc(buyer.uid).set({ balance: 100000 });
+  return buyer;
+}
+
+function buyEventPackage(buyer, options = {}) {
+  return request('/orders', { user: buyer, body: {
+    chungSucCode: 'ModeABC123', packageId: 'ruong_skin_ss', clientRequestId: randomUUID(), ...options,
+  } });
+}
+
+test('pausing requires the verified admin and blocks new wallet and SePay orders before charging', async () => {
+  const buyer = await eventBuyer('event-mode-paused');
+  assert.equal((await request(eventModePath)).status, 401);
+  assert.equal((await request(eventModePath, { user: buyer })).status, 403);
+  assert.equal((await request(eventModePath, { user: admin })).data.mode, 'auto');
+  assert.equal((await setMode('paused', buyer)).status, 403);
+  assert.equal((await setMode('invalid')).status, 400);
+  const requestId = randomUUID();
+  const accepted = await buyEventPackage(buyer, { clientRequestId: requestId });
+  assert.equal(accepted.status, 201);
+  const initialBalance = await walletBalance(buyer);
+
+  try {
+    assert.deepEqual((await setMode('paused')).data, { mode: 'paused' });
+    assert.equal((await request(eventModePath, { user: admin })).data.mode, 'paused');
+    const blocked = await buyEventPackage(buyer);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.data.code, 'event_paused');
+    assert.equal((await payOrder({ packageId: 'full_3_ruong' }, buyer)).data.code, 'event_paused');
+    assert.equal(await walletBalance(buyer), initialBalance);
+    assert.equal((await db.collection('orders').where('userId', '==', buyer.uid).get()).size, 1);
+    const repeat = await buyEventPackage(buyer, { clientRequestId: requestId });
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.data.orderId, accepted.data.orderId);
+    assert.equal(repeat.data.status, 'queued');
+    const config = (await request('/payments/config', { user: buyer })).data;
+    assert.equal(config.enabled, false);
+    assert.equal(config.topUp.enabled, true);
+  } finally {
+    await clearMode();
+  }
+});
+
+test('QVTool mode uses local accounts and preserves progress while waiting for stock', async context => {
+  const buyer = await eventBuyer('event-mode-stock');
+  const qvtool = require('../src/services/qvtool');
+  const { processOrder } = require('../src/services/orderProcessor');
+  const { findNextOrder } = require('../src/services/orderWorker');
+  const account = db.collection('accounts').doc('test-event-mode-stock');
+  try {
+    assert.equal((await setMode('qvtool')).status, 200);
+    const placed = await buyEventPackage(buyer);
+    assert.equal(placed.status, 201);
+    assert.equal(placed.data.fulfillmentMode, undefined);
+    const id = placed.data.orderId;
+    const ref = db.collection('orders').doc(id);
+    assert.equal((await ref.get()).data().fulfillmentMode, 'qvtool');
+    const send = context.mock.method(qvtool, 'createBatch', async ({ source, accounts, perCode }) => {
+      assert.equal(source, 'own');
+      assert.equal(perCode, 1);
+      assert.deepEqual(accounts.map(item => item.id), [account.id]);
+      return { id: 'test-event-mode-qvtool' };
+    });
+    context.mock.method(qvtool, 'waitForBatch', async batchId => ({ id: batchId, status: 'completed', rows: [
+      { status: 'success', username: 'stock-mode-fixture', reward: 6 },
+    ] }));
+    await processOrder(id);
+    assert.equal(send.mock.callCount(), 0);
+    assert.equal((await ref.get()).data().status, 'awaiting_stock');
+
+    await setMode('modk8');
+    await account.set({ username: 'stock-mode-fixture', password: 'fixture', status: 'available', totalUsed: 0 });
+    assert.equal((await findNextOrder()).id, id);
+    await processOrder(id);
+    const waiting = (await ref.get()).data();
+    assert.equal(send.mock.callCount(), 1);
+    assert.equal(waiting.status, 'awaiting_stock');
+    assert.equal(waiting.biDone, 6);
+    assert.equal(waiting.modk8, undefined);
+    assert.equal((await stopOrder(id)).data.order.status, 'stopped');
+  } finally {
+    await clearMode();
+    await account.delete();
+  }
+});
+
+test('MODK8 mode enters the manual queue after wallet or bulk SePay payment', async () => {
+  const buyer = await eventBuyer('event-mode-modk8');
+  const account = db.collection('accounts').doc('test-modk8-mode-available');
+  await account.set({ username: 'modk8-mode-fixture', password: 'fixture', status: 'available', totalUsed: 0 });
+  try {
+    assert.equal((await setMode('modk8')).status, 200);
+    const unsupported = await buyEventPackage(buyer, { packageId: 'tickets' });
+    assert.equal(unsupported.status, 409);
+    assert.equal(unsupported.data.code, 'event_package_unavailable');
+    assert.equal(await walletBalance(buyer), 100000);
+    const walletOrder = await buyEventPackage(buyer);
+    assert.equal(walletOrder.status, 201);
+    assert.equal(walletOrder.data.status, 'awaiting_provider');
+    assert.equal(await walletBalance(buyer), 85000);
+    assert.equal((await account.get()).data().status, 'available');
+    const { processOrder } = require('../src/services/orderProcessor');
+    assert.equal((await processOrder(walletOrder.data.orderId)).success, false);
+
+    const checkout = await payOrder({ packageId: 'full_3_ruong', chungSucCodes: ['ModeABC123', 'ModeXYZ123'] }, buyer);
+    assert.equal(checkout.status, 201);
+    assert.equal(checkout.data.status, 'awaiting_payment');
+    const batchQuery = db.collection('orders').where('checkoutId', '==', checkout.data.orderId);
+    assert.equal((await batchQuery.get()).empty, true);
+    await setMode('qvtool');
+    assert.equal((await webhook(transfer({ id: 31001, order: checkout.data }))).data.status, 'matched');
+    const jobs = (await batchQuery.get()).docs.map(doc => doc.data());
+    assert.equal(jobs.length, 2);
+    for (const job of jobs) {
+      assert.equal(job.fulfillmentMode, 'modk8');
+      assert.equal(job.status, 'awaiting_provider');
+      assert.equal(job.provider, 'modk8');
+      assert.equal(job.modk8.localTickets, 0);
+      assert.equal(job.biTarget, 340);
+    }
+    assert.equal((await account.get()).data().status, 'available');
+  } finally {
+    await clearMode();
+    await account.delete();
+  }
+});
+
+test('a transfer for an old checkout goes to reconciliation while event intake is paused', async () => {
+  const buyer = await eventBuyer('event-mode-old-qr');
+  const checkout = await payOrder({ packageId: 'ruong_skin_ss' }, buyer);
+  assert.equal(checkout.status, 201);
+  try {
+    await setMode('paused');
+    assert.equal((await orderStatus(checkout.data.orderId, buyer)).data.orderingPaused, true);
+    const payload = transfer({ id: 31002, order: checkout.data });
+    assert.equal((await webhook(payload)).data.status, 'pending_review');
+    assert.equal((await webhook(payload)).data.duplicate, true);
+    const order = (await orderStatus(checkout.data.orderId, buyer)).data;
+    assert.equal(order.paymentReviewReason, 'event_paused');
+    assert.equal(order.paymentStatus, 'pending_review');
+    assert.equal(order.status, 'awaiting_payment');
+    assert.equal((await db.collection('payment_transactions').doc('sepay_31002').get()).data().reason, 'event_paused');
+
+    await setMode('modk8');
+    assert.equal((await webhook({ ...payload, id: 31003 })).data.status, 'pending_review');
+    assert.equal((await orderStatus(order.id, buyer)).data.status, 'awaiting_payment');
+  } finally {
+    await clearMode();
+  }
 });

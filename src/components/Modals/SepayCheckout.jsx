@@ -7,7 +7,7 @@ import styles from './SepayCheckout.module.css';
 const money = (amount) => `${Number(amount).toLocaleString('vi-VN')}đ`;
 const activeOrders = new Set(['awaiting_payment', 'queued', 'processing']);
 
-function CheckoutDialog({ order, updateOrder, closeModal, openHistory }) {
+function CheckoutDialog({ order, orderingPaused, updateOrder, closeModal, openHistory }) {
   const dialogRef = useRef(null);
   const [lastCopied, setLastCopied] = useState(null);
   const [qrFailed, setQrFailed] = useState(false);
@@ -16,7 +16,8 @@ function CheckoutDialog({ order, updateOrder, closeModal, openHistory }) {
   const { payment, paymentStatus, id } = order;
   const paid = paymentStatus === 'paid';
   const pendingReview = paymentStatus === 'pending_review';
-  const showTransfer = !paid && !pendingReview;
+  const paused = orderingPaused || order.orderingPaused;
+  const showTransfer = !paid && !pendingReview && !paused;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -84,7 +85,7 @@ function CheckoutDialog({ order, updateOrder, closeModal, openHistory }) {
       <div className={paid ? styles.paid : styles.waiting} role="status">
         {paid ? <CheckCircle2 size={18} /> : <Clock size={18} />}
         <span>
-          <strong>{paid ? 'Đã thanh toán' : pendingReview ? 'Chờ đối soát' : 'Chờ chuyển khoản'}</strong>
+          <strong>{paid ? 'Đã thanh toán' : pendingReview ? 'Chờ đối soát' : paused ? 'Tạm dừng nhận thanh toán' : 'Chờ chuyển khoản'}</strong>
           {paid && <span className={styles.statusDetail}>{order.statusText}</span>}
         </span>
       </div>
@@ -135,7 +136,10 @@ function CheckoutDialog({ order, updateOrder, closeModal, openHistory }) {
         </>
       )}
       {pendingReview && (
-        <p className={styles.muted}>Số tiền nhận được chưa khớp. Hãy gửi mã đơn và biên lai cho hỗ trợ để đối soát.</p>
+        <p className={styles.muted}>
+          {order.paymentReviewReason === 'event_paused' ? 'Khoản chuyển được ghi nhận trong lúc tạm dừng.' : 'Số tiền nhận được chưa khớp.'}
+          {' '}Hãy gửi mã đơn và biên lai cho hỗ trợ để đối soát.
+        </p>
       )}
       {lastCopied === 'error' && <p className={styles.muted} role="status">Hãy chọn và sao chép thông tin thủ công.</p>}
       {statusError && <p className={styles.muted} role="status">{statusError}</p>}
@@ -148,12 +152,13 @@ function CheckoutDialog({ order, updateOrder, closeModal, openHistory }) {
 }
 
 export function SepayCheckout() {
-  const { activeModal, checkoutOrder, updateOrder, closeModal, openModal } = useApp();
+  const { activeModal, checkoutOrder, orderingPaused, updateOrder, closeModal, openModal } = useApp();
   if (activeModal !== 'sepay' || !checkoutOrder?.payment) return null;
   return (
     <CheckoutDialog
       key={checkoutOrder.id}
       order={checkoutOrder}
+      orderingPaused={orderingPaused}
       updateOrder={updateOrder}
       closeModal={closeModal}
       openHistory={() => openModal('history')}

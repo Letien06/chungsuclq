@@ -3,10 +3,12 @@ const { normalizeChungSucCode } = require('./chungSucCode');
 const config = require('../config');
 const { getPaymentConfig, canCreateSepayOrder, paymentInstructions } = require('./sepay');
 const { TICKET_PACKAGE_ID, MIN_TICKETS, MAX_TICKETS, alignPackage, isPackageForSale } = require('./packageCatalog');
+const { PAUSED, orderPausedMessage, readEventMode, supportsPackage, paidOrderQueueFields } = require('./eventMode');
 
-function fail(message, status = 400) {
+function fail(message, status = 400, publicCode) {
   const error = new Error(message);
   error.status = status;
+  error.publicCode = publicCode;
   throw error;
 }
 
@@ -47,6 +49,8 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
       if (!order.exists) fail('Không tìm thấy đơn đã tạo.', 409);
       return { success: true, duplicate: true, orderId: order.id, ...order.data(), balanceAfter: null };
     }
+    const mode = await readEventMode(db, tx);
+    if (mode === PAUSED) fail(orderPausedMessage, 409, 'event_paused');
     if (paymentMethod === 'sepay' && !canCreateSepayOrder(paymentConfig, user, config.adminGoogleEmails)) {
       fail('Chuyển khoản SePay chưa mở cho tài khoản này.', 503);
     }
@@ -56,6 +60,7 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
     const catalogue = packages.exists ? packages.data() : (paymentMethod === 'sepay' ? {} : config.defaultPackages);
     const storedPackage = Object.hasOwn(catalogue, packageId) ? catalogue[packageId] : null;
     if (!isPackageForSale(packageId, storedPackage)) fail('Gói dịch vụ đã ngừng bán. Vui lòng tải lại trang.');
+    if (!supportsPackage(mode, packageId)) fail('Gói này chưa hỗ trợ nguồn chạy hiện tại. Vui lòng chọn gói khác.', 409, 'event_package_unavailable');
     const pkg = alignPackage(packageId, storedPackage);
     const basePrice = Number(pkg.price);
     const configuredBiPerAcc = Number(pkg.biPerAcc);
@@ -93,7 +98,8 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
       paymentMethod: amount === 0 ? 'free' : paymentMethod,
       paymentStatus: needsTransfer ? 'unpaid' : 'paid',
       payment: needsTransfer ? paymentInstructions(orderRef.id, amount, paymentConfig) : null,
-      status: needsTransfer ? 'awaiting_payment' : 'queued',
+      fulfillmentMode: mode,
+      ...(needsTransfer ? { status: 'awaiting_payment' } : paidOrderQueueFields(mode, timestamp)),
       paidAt: needsTransfer ? null : timestamp, createdAt: timestamp, completedAt: null, error: null,
     };
     if (normalizedCodes.length > 1) {

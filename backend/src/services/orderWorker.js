@@ -1,10 +1,13 @@
 const { getFirestore } = require('firebase-admin/firestore');
 const { processOrder } = require('./orderProcessor');
+const { getAvailableAccounts } = require('./accountPool');
 
 let running = false;
 
 async function findNextOrder() {
   const orders = getFirestore().collection('orders');
+  const waiting = await orders.where('status', '==', 'awaiting_stock').orderBy('createdAt', 'asc').limit(1).get();
+  if (!waiting.empty && (await getAvailableAccounts(1)).length > 0) return waiting.docs[0];
   const queued = await orders.where('status', '==', 'queued').orderBy('createdAt', 'asc').limit(1).get();
   if (!queued.empty) return queued.docs[0];
   const partial = await orders.where('status', '==', 'partial').orderBy('createdAt', 'asc').limit(1).get();
@@ -41,4 +44,4 @@ function startOrderWorker() {
   return setInterval(processNextQueuedOrder, intervalMs);
 }
 
-module.exports = { startOrderWorker, processNextQueuedOrder };
+module.exports = { startOrderWorker, processNextQueuedOrder, findNextOrder };

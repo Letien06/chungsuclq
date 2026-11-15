@@ -9,6 +9,7 @@ export const OrderSummary = () => {
     user,
     currentPackage,
     packageLoadState,
+    orderingPaused,
     effectiveQty,
     customTickets,
     validTicketCount,
@@ -33,7 +34,7 @@ export const OrderSummary = () => {
           <h3 className={styles.headerTitle}>THÔNG TIN THANH TOÁN</h3>
         </div>
         <button type="button" className={styles.ctaButton} disabled>
-          {loading ? 'Đang tải gói…' : 'Chưa thể đặt đơn'}
+          {orderingPaused ? 'Tạm dừng đặt đơn' : loading ? 'Đang tải gói…' : 'Chưa thể đặt đơn'}
         </button>
       </div>
     );
@@ -102,7 +103,9 @@ export const OrderSummary = () => {
       )}
 
       <div className={styles.checkoutActions}>
-        {!validOrder ? (
+        {orderingPaused ? (
+          <button type="button" className={styles.ctaButton} disabled>Tạm dừng đặt đơn</button>
+        ) : !validOrder ? (
           <button type="button" className={styles.ctaButton} disabled>Nhập số vé hợp lệ</button>
         ) : !signedIn ? (
           <button type="button" className={styles.ctaButton} onClick={() => openModal('login')}>

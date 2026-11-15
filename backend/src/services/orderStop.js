@@ -1,6 +1,6 @@
 const { FieldValue } = require('firebase-admin/firestore');
 
-const STOPPABLE = new Set(['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing']);
+const STOPPABLE = new Set(['queued', 'processing', 'partial', 'awaiting_stock', 'awaiting_provider', 'provider_processing']);
 const STOP_REQUESTED = new Set(['stopping', 'provider_stopping', 'stopped']);
 
 function stoppedOrderFields() {

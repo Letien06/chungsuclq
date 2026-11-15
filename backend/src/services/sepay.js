@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { PAUSED, readEventMode, paidOrderQueueFields } = require('./eventMode');
 
 const ORDER_PREFIX = 'CSLQ';
 const TOPUP_PREFIX = 'UNGHO';
@@ -68,8 +69,9 @@ function transferInstructions(code, amount, config, content = code) {
 
 function queuePaidOrder(db, tx, orderRef, order, transferId, timestamp) {
   const paid = { paymentStatus: 'paid', paidAt: timestamp, paymentTransactionId: transferId, paymentReviewReason: null };
+  const fulfillment = paidOrderQueueFields(order.fulfillmentMode, timestamp);
   if (!order.fulfillmentLines) {
-    tx.update(orderRef, { ...paid, status: 'queued', queuedAt: timestamp });
+    tx.update(orderRef, { ...paid, ...fulfillment, queuedAt: timestamp });
     return;
   }
 
@@ -81,7 +83,8 @@ function queuePaidOrder(db, tx, orderRef, order, transferId, timestamp) {
       ...line, userId: order.userId, userEmail: order.userEmail, customerName: order.customerName,
       packageId: order.packageId, packageName: order.packageName, unitPrice: order.unitPrice,
       paymentMethod: 'sepay', paymentStatus: 'paid', checkoutId: orderRef.id, paidAt: timestamp,
-      status: 'queued', biDone: 0, retryCount: 0, createdAt: timestamp, queuedAt: timestamp,
+      ...(order.fulfillmentMode && { fulfillmentMode: order.fulfillmentMode }),
+      ...fulfillment, biDone: 0, retryCount: 0, createdAt: timestamp, queuedAt: timestamp,
     });
   }
   tx.update(orderRef, { ...paid, status: 'submitted' });
@@ -117,7 +120,9 @@ async function recordTransfer(db, payload, config, timestamp) {
     else if (isTopUp && (!target.userId || !['awaiting_transfer', 'pending_review'].includes(target.status))) reason = 'topup_not_payable';
     else if (!isTopUp && target.paymentStatus === 'paid') reason = 'order_already_paid';
     else if (!isTopUp && target.status !== 'awaiting_payment') reason = 'order_not_payable';
+    else if (!isTopUp && target.paymentReviewReason === 'event_paused') reason = 'event_paused';
     else if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== target.amount || amount !== target.payment.amount) reason = 'amount_mismatch';
+    else if (!isTopUp && await readEventMode(db, tx) === PAUSED) reason = 'event_paused';
 
     // Read the wallet before writing the ledger or either payment document.
     // Payment confirmation and the balance delta are committed together.
@@ -159,7 +164,7 @@ async function recordTransfer(db, payload, config, timestamp) {
       tx.update(targetRef, { status: 'credited', creditedAt: timestamp, paymentTransactionId: payload.id, reviewReason: null });
     } else if (!reason) {
       queuePaidOrder(db, tx, targetRef, target, payload.id, timestamp);
-    } else if (reason === 'amount_mismatch' || reason === 'invalid_wallet_balance') {
+    } else if (reason === 'amount_mismatch' || reason === 'invalid_wallet_balance' || reason === 'event_paused') {
       tx.update(targetRef, isTopUp
         ? { status: 'pending_review', reviewReason: reason }
         : { paymentStatus: 'pending_review', paymentReviewReason: reason });

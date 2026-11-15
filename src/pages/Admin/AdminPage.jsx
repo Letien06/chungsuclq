@@ -6,10 +6,11 @@ import { buildVietQrUrl, VIETQR_BANKS } from '../../utils/vietqr';
 import { signInWithGoogle, signOutUser, waitForAuthReady } from '../../services/firebaseAuth';
 import { PaymentTransactions } from './PaymentTransactions';
 import { Modk8Orders } from './Modk8Orders';
+import { EventModeSettings } from './EventModeSettings';
 
 const ADMIN_EMAIL = 'letiendk06@gmail.com';
 const syncedChestIds = new Set(['ruong_skin_ss', 'ruong_ss', 'full_3_ruong', 'full_ruong']);
-const stoppableStatuses = new Set(['queued', 'processing', 'partial', 'awaiting_provider', 'provider_processing']);
+const stoppableStatuses = new Set(['queued', 'processing', 'partial', 'awaiting_stock', 'awaiting_provider', 'provider_processing']);
 
 const createPackageId = (packages) => {
   const base = 'new_service';
@@ -560,6 +561,7 @@ export function AdminPage() {
     submitted: '#057552',
     queued: '#f59e0b',
     processing: '#3b82f6',
+    awaiting_stock: '#8a4e18',
     stopping: '#8a4e18',
     provider_stopping: '#8a4e18',
     stopped: '#475569',
@@ -570,6 +572,7 @@ export function AdminPage() {
 
   const statusLabels = {
     awaiting_payment: 'Chờ thanh toán',
+    awaiting_stock: 'Chờ bổ sung acc',
     awaiting_provider: 'Chờ gửi MODK8',
     provider_processing: 'Đang xử lý MODK8',
     provider_stopping: 'Chờ chốt dừng trên MODK8',
@@ -648,6 +651,7 @@ export function AdminPage() {
       {/* Tab Content */}
       <div className={styles.content}>
         {/* ========== DASHBOARD ========== */}
+        {activeTab === 'dashboard' && <EventModeSettings />}
         {activeTab === 'dashboard' && stats && (
           <div className={styles.dashboard}>
             <h2 className={styles.sectionTitle}>📊 Tổng quan hệ thống</h2>
@@ -660,7 +664,7 @@ export function AdminPage() {
               </div>
               <div className={`${styles.statCard} ${styles.statQueued}`}>
                 <div className={styles.statIcon}>⏳</div>
-                <div className={styles.statValue}>{stats.orders?.queued || 0}</div>
+                <div className={styles.statValue}>{(stats.orders?.queued || 0) + (stats.orders?.awaiting_stock || 0)}</div>
                 <div className={styles.statLabel}>Đang chờ</div>
               </div>
               <div className={`${styles.statCard} ${styles.statProcessing}`}>

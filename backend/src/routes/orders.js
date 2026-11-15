@@ -5,6 +5,7 @@ const express = require('express');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const config = require('../config');
 const { createOrder } = require('../services/createOrder');
+const { PAUSED, readEventMode } = require('../services/eventMode');
 const {
   requireFirebaseUser,
   requireAdminOrFirebaseUser,
@@ -14,7 +15,7 @@ const { orderRateLimit } = require('../middleware/orderRateLimit');
 const router = express.Router();
 
 function serializeOrder(order, isAdmin = false) {
-  const { fulfillmentLines, paymentTransactionId, modk8, stopRequestedBy, stopUnconfirmed,
+  const { fulfillmentLines, fulfillmentMode, paymentTransactionId, modk8, stopRequestedBy, stopUnconfirmed,
     processingLeaseId, processingLeaseUntil, qvtoolBatchStarting, ...data } = order;
   const toIso = (value) => (value instanceof Date ? value : value?.toDate?.())?.toISOString() || null;
   return {
@@ -22,6 +23,7 @@ function serializeOrder(order, isAdmin = false) {
     ...(fulfillmentLines && { chungSucCodes: fulfillmentLines.map(line => line.chungSucCode) }),
     ...(isAdmin && paymentTransactionId && { paymentTransactionId }),
     ...(isAdmin && modk8 && { modk8 }),
+    ...(isAdmin && fulfillmentMode && { fulfillmentMode }),
     ...(isAdmin && stopRequestedBy && { stopRequestedBy }),
     ...(isAdmin && stopUnconfirmed && { stopUnconfirmed }),
     createdAt: toIso(order.createdAt),
@@ -53,7 +55,10 @@ function submitOrder(paymentMethod) {
       res.set('Cache-Control', 'no-store').status(result.duplicate ? 200 : 201).json(serializeOrder(order));
     } catch (error) {
       console.error('[Orders] Create failed:', error.status || error.code || 'internal');
-      res.status(error.status || 500).json({ error: error.status ? error.message : 'Không thể tạo đơn. Vui lòng thử lại.' });
+      res.status(error.status || 500).json({
+        error: error.status ? error.message : 'Không thể tạo đơn. Vui lòng thử lại.',
+        ...(error.publicCode && { code: error.publicCode }),
+      });
     }
   };
 }
@@ -110,7 +115,8 @@ router.get('/:id', requireAdminOrFirebaseUser(config), async (req, res) => {
     if (!req.isAdmin && !data.userId) {
       return res.status(403).json({ error: 'Đơn hàng cũ không có thông tin chủ sở hữu.' });
     }
-    res.set('Cache-Control', 'no-store').json(serializeOrder({ ...data, id: doc.id }, req.isAdmin));
+    const orderingPaused = data.status === 'awaiting_payment' && data.paymentStatus === 'unpaid' && await readEventMode(db) === PAUSED;
+    res.set('Cache-Control', 'no-store').json({ ...serializeOrder({ ...data, id: doc.id }, req.isAdmin), orderingPaused });
   } catch (error) {
     console.error('[API] Get order error:', error);
     res.status(500).json({ error: error.message });

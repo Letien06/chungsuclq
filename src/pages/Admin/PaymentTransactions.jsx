@@ -3,6 +3,7 @@ import { listPaymentTransactions } from '../../services/api';
 import styles from './AdminPage.module.css';
 
 const reasons = {
+  event_paused: 'Chuyển khoản khi sự kiện tạm dừng nhận đơn',
   amount_mismatch: 'Sai số tiền',
   missing_or_ambiguous_code: 'Thiếu mã hoặc có nhiều mã',
   order_not_found: 'Không tìm thấy đơn',

@@ -12,8 +12,9 @@ const { initializeApp, cert, applicationDefault } = require('firebase-admin/app'
 const { getFirestore } = require('firebase-admin/firestore');
 const config = require('./config');
 const { requireAdminGoogleUser } = require('./middleware/firebaseAuth');
-const { startOrderWorker } = require('./services/orderWorker');
+const { startOrderWorker, findNextOrder } = require('./services/orderWorker');
 const { publicPackages, initializeModk8Catalogue } = require('./services/packageCatalog');
+const { PAUSED, readEventMode, supportsPackage } = require('./services/eventMode');
 const { requireFirebaseUser } = require('./middleware/firebaseAuth');
 
 // Initialize Firebase Admin SDK
@@ -134,8 +135,11 @@ app.use('/api/orders', require('./routes/orders'));
 // and remains admin-protected.
 app.get('/api/packages', requireCatalogue, async (_req, res) => {
   try {
-    const doc = await getFirestore().collection('settings').doc('packages').get();
-    res.set('Cache-Control', 'no-store').json({ packages: publicPackages(doc.exists ? doc.data() : config.defaultPackages) });
+    const db = getFirestore();
+    const [doc, mode] = await Promise.all([db.collection('settings').doc('packages').get(), readEventMode(db)]);
+    const products = publicPackages(doc.exists ? doc.data() : config.defaultPackages);
+    const packages = Object.fromEntries(Object.entries(products).filter(([id]) => supportsPackage(mode, id)));
+    res.set('Cache-Control', 'no-store').json({ packages, orderingPaused: mode === PAUSED });
   } catch (error) {
     console.error('[API] Get public packages error:', error);
     res.status(500).json({ error: error.message });
@@ -174,6 +178,7 @@ app.use('/api/settings', adminAuth, requireCatalogue, require('./routes/settings
 app.use('/api/admin/users', adminAuth, require('./routes/users'));
 app.use('/api/admin/modk8', adminAuth, require('./routes/modk8'));
 app.use('/api/admin/orders', adminAuth, require('./routes/adminOrders'));
+app.use('/api/admin/event-mode', adminAuth, require('./routes/eventMode'));
 // Compatibility alias for older admin builds that used the shorter path.
 app.use('/api/users', adminAuth, require('./routes/users'));
 
@@ -205,7 +210,7 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
     const accountPool = require('./services/accountPool');
 
     const ordersSnap = await db.collection('orders').get();
-    const orderStats = { total: 0, awaiting_payment: 0, awaiting_provider: 0, provider_processing: 0, provider_stopping: 0, queued: 0, processing: 0, stopping: 0, stopped: 0, completed: 0, failed: 0, partial: 0 };
+    const orderStats = { total: 0, awaiting_payment: 0, awaiting_stock: 0, awaiting_provider: 0, provider_processing: 0, provider_stopping: 0, queued: 0, processing: 0, stopping: 0, stopped: 0, completed: 0, failed: 0, partial: 0 };
     ordersSnap.docs.forEach((doc) => {
       const data = doc.data();
       if (data.status === 'submitted') return; // Bulk items are counted as their individual fulfillment jobs.
@@ -225,20 +230,13 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
 // Manual trigger to process queued orders (admin)
 app.post('/api/admin/process', adminAuth, async (req, res) => {
   try {
-    const { getFirestore } = require('firebase-admin/firestore');
     const { processOrder } = require('./services/orderProcessor');
-    const db = getFirestore();
-
-    // Process queued orders first, then resume the oldest partial order.
-    const orders = db.collection('orders');
-    let snap = await orders.where('status', '==', 'queued').orderBy('createdAt', 'asc').limit(1).get();
-    if (snap.empty) snap = await orders.where('status', '==', 'partial').orderBy('createdAt', 'asc').limit(1).get();
-
-    if (snap.empty) {
-      return res.json({ message: 'No queued or resumable partial orders to process' });
+    const next = await findNextOrder();
+    if (!next) {
+      return res.json({ message: 'Hiện chưa có đơn đủ điều kiện để chạy.' });
     }
 
-    const orderId = snap.docs[0].id;
+    const orderId = next.id;
     console.log(`[Admin] Processing order: ${orderId}`);
 
     // Respond immediately, process in background

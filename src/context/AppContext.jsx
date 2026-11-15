@@ -19,6 +19,7 @@ function formatOrder(order) {
     awaiting_payment: order.paymentStatus === 'pending_review' ? 'Chờ đối soát' : 'Chờ chuyển khoản',
     submitted: 'Đã chuyển các mã sang xử lý',
     queued: 'Đang chờ xử lý',
+    awaiting_stock: `Chờ bổ sung lượt (${biDone}/${bi} vé)`,
     processing: `Đang cày (${biDone}/${bi} vé nhảy)`,
     awaiting_provider: `Chờ bổ sung vé (${biDone}/${bi} vé)`,
     provider_processing: `Đang bổ sung vé (${biDone}/${bi} vé)`,
@@ -233,9 +234,12 @@ export const AppProvider = ({ children }) => {
 
   // Dynamic packages & siteInfo state
   const [packages, setPackages] = useState([]);
+  const [orderingPaused, setOrderingPaused] = useState(false);
   const [packageLoadState, setPackageLoadState] = useState('loading');
   const [packageLoadAttempt, setPackageLoadAttempt] = useState(0);
+  const catalogueCheckedAt = useRef(0);
   const retryPackages = () => {
+    setPackages([]);
     setPackageLoadState('loading');
     setPackageLoadAttempt(attempt => attempt + 1);
   };
@@ -256,6 +260,20 @@ export const AppProvider = ({ children }) => {
     document.title = String(siteInfo?.pageTitle || fallbackTitle).trim();
   }, [siteInfo]);
 
+  const applyCatalogue = useCallback(data => {
+    if (!data?.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) {
+      throw new Error('Invalid package catalogue');
+    }
+    const pkgList = Object.entries(data.packages)
+      .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
+        && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
+      .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
+    setPackages(pkgList);
+    setSelectedPackageId(previousId => pkgList.some(pkg => pkg.id === previousId) ? previousId : pkgList[0]?.id);
+    setOrderingPaused(data.orderingPaused === true);
+    catalogueCheckedAt.current = Date.now();
+  }, []);
+
   // Render the storefront immediately with checkout gated on the live catalogue.
   useEffect(() => {
     const request = new AbortController();
@@ -266,15 +284,7 @@ export const AppProvider = ({ children }) => {
     }, 70000);
     api.getPublicPackages(request.signal).then(data => {
       if (request.signal.aborted) return;
-      if (!data?.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) {
-        throw new Error('Invalid package catalogue');
-      }
-      const pkgList = Object.entries(data.packages)
-        .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
-          && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
-        .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
-      setPackages(pkgList);
-      setSelectedPackageId(previousId => pkgList.some(pkg => pkg.id === previousId) ? previousId : pkgList[0]?.id);
+      applyCatalogue(data);
       setPackageLoadState('ready');
     }).catch(error => {
       if (request.signal.aborted) return;
@@ -289,7 +299,30 @@ export const AppProvider = ({ children }) => {
       clearTimeout(slowTimer);
       clearTimeout(deadline);
     };
-  }, [packageLoadAttempt]);
+  }, [applyCatalogue, packageLoadAttempt]);
+
+  useEffect(() => {
+    if (packageLoadState !== 'ready') return;
+    const request = new AbortController();
+    let refreshing = false;
+    async function refreshCatalogue() {
+      if (document.hidden || refreshing || Date.now() - catalogueCheckedAt.current < 5000) return;
+      refreshing = true;
+      try {
+        const result = await api.getPublicPackages(request.signal);
+        if (!request.signal.aborted) applyCatalogue(result);
+      } catch (error) {
+        if (!request.signal.aborted) console.warn('Could not refresh the catalogue:', error);
+      } finally {
+        refreshing = false;
+      }
+    }
+    window.addEventListener('focus', refreshCatalogue);
+    return () => {
+      window.removeEventListener('focus', refreshCatalogue);
+      request.abort();
+    };
+  }, [applyCatalogue, packageLoadState]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -361,7 +394,7 @@ export const AppProvider = ({ children }) => {
         updateOrder(data);
 
         // Later progress for manual fulfillment is refreshed in Order History.
-        if (['completed', 'failed', 'partial', 'awaiting_provider', 'provider_processing', 'provider_stopping', 'stopped'].includes(data.status)) {
+        if (['completed', 'failed', 'partial', 'awaiting_stock', 'awaiting_provider', 'provider_processing', 'provider_stopping', 'stopped'].includes(data.status)) {
           clearInterval(intervalId);
           pollingRef.current.delete(orderId);
 
@@ -384,6 +417,10 @@ export const AppProvider = ({ children }) => {
    */
   const handleOrderSubmit = async () => {
     if (submittingOrderRef.current) return;
+    if (orderingPaused) {
+      addToast('Tạm dừng nhận đơn', 'Sự kiện Chung Sức đang tạm dừng nhận đơn.', 'warning');
+      return;
+    }
     if (!currentPackage || (customTickets && !validTicketCount)) {
       addToast('Kiểm tra gói dịch vụ', 'Chọn gói đang bán và nhập số vé hợp lệ.', 'warning');
       return;
@@ -492,6 +529,8 @@ export const AppProvider = ({ children }) => {
       setBulkCodesText('');
       setNote('');
     } catch (err) {
+      if (err.code === 'event_paused') setOrderingPaused(true);
+      else if (err.code === 'event_package_unavailable') retryPackages();
       console.error('[Order] Submit error:', err);
       addToast('Lỗi đặt hàng', err.message || 'Không thể kết nối server', 'error');
     } finally {
@@ -507,6 +546,7 @@ export const AppProvider = ({ children }) => {
         loginWithGoogle,
         logout,
         packages,
+        orderingPaused,
         packageLoadState,
         retryPackages,
         siteInfo,

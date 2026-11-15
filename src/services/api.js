@@ -33,8 +33,11 @@ async function apiRequest(path, { authenticated = true, headers: requestHeaders,
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `API Error: ${response.status}`);
+    const body = await response.json().catch(() => ({ error: response.statusText }));
+    const error = new Error(body?.error || `API Error: ${response.status}`);
+    error.status = response.status;
+    error.code = body?.code;
+    throw error;
   }
 
   return response.json();
@@ -172,6 +175,12 @@ export async function testToolLive(code) {
 
 export async function getAdminStats() {
   return apiRequest('/admin/stats');
+}
+
+export const getEventMode = signal => apiRequest('/admin/event-mode', { signal });
+
+export function updateEventMode(mode) {
+  return apiRequest('/admin/event-mode', { method: 'PUT', body: JSON.stringify({ mode }) });
 }
 
 export function stopAdminOrder(id) {
