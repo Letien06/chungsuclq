@@ -34,10 +34,11 @@ async function claimOrder(db, orderRef) {
     const snap = await transaction.get(orderRef);
     if (!snap.exists) return null;
     const data = snap.data();
+    if (data.paymentMethod && data.paymentStatus !== 'paid') return null;
     const target = asNumber(data.biTarget);
     const resumablePartial = data.status === 'partial' && asNumber(data.biDone) < target;
     const pendingBatch = data.status === 'processing' && data.qvtoolBatchPending === true;
-    if (data.status !== 'queued' && !resumablePartial && !pendingBatch) return data;
+    if (data.status !== 'queued' && !resumablePartial && !pendingBatch) return null;
     transaction.update(orderRef, { status: 'processing', processingStartedAt: FieldValue.serverTimestamp() });
     return { ...data, status: 'processing' };
   });
@@ -48,12 +49,15 @@ async function processOrder(orderId) {
   const db = getFirestore();
   const orderRef = db.collection('orders').doc(orderId);
   const order = await claimOrder(db, orderRef);
-  if (!order) return { success: false, message: 'Order not found' };
-  if (order.status !== 'processing') return { success: false, message: `Order status is ${order.status}, not queued or resumable` };
+  if (!order) return { success: false, message: 'Order is not ready to process' };
 
-  const settings = await db.collection('settings').doc('packages').get();
-  const packages = settings.exists ? settings.data() : config.defaultPackages;
-  const pkg = packages[order.packageId] || config.defaultPackages[order.packageId];
+  // New orders have a snapshot even if their package was removed after checkout.
+  let pkg = { totalBi: order.biTarget, accRequired: order.accRequired, biPerAcc: order.biPerAcc };
+  if (!(order.biTarget > 0 && order.accRequired > 0)) {
+    const settings = await db.collection('settings').doc('packages').get();
+    const packages = settings.exists ? settings.data() : config.defaultPackages;
+    pkg = packages[order.packageId] || config.defaultPackages[order.packageId];
+  }
   if (!pkg) {
     await orderRef.update({ status: 'failed', error: `Unknown package: ${order.packageId}`, completedAt: FieldValue.serverTimestamp() });
     return { success: false, message: 'Unknown package' };

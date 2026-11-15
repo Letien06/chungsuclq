@@ -86,6 +86,8 @@ app.use(cors({
   },
   credentials: true,
 }));
+// Mount before JSON parsing so the SePay signature is checked against the original bytes.
+app.use('/api/payments', require('./routes/payments'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -138,7 +140,7 @@ app.get('/api/payment-info', async (_req, res) => {
   try {
     const { getFirestore } = require('firebase-admin/firestore');
     const doc = await getFirestore().collection('settings').doc('payment_info').get();
-    res.json({ paymentInfo: toPublicPaymentInfo(doc.exists ? doc.data() : config.defaultPaymentInfo) });
+    res.json({ paymentInfo: doc.exists ? toPublicPaymentInfo(doc.data()) : null });
   } catch (error) {
     console.error('[API] Get public payment info error:', error);
     res.status(500).json({ error: error.message });
@@ -180,9 +182,10 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
     const accountPool = require('./services/accountPool');
 
     const ordersSnap = await db.collection('orders').get();
-    const orderStats = { total: 0, queued: 0, processing: 0, completed: 0, failed: 0, partial: 0 };
+    const orderStats = { total: 0, awaiting_payment: 0, queued: 0, processing: 0, completed: 0, failed: 0, partial: 0 };
     ordersSnap.docs.forEach((doc) => {
       const data = doc.data();
+      if (data.status === 'submitted') return; // Bulk items are counted as their individual fulfillment jobs.
       orderStats.total++;
       if (orderStats[data.status] !== undefined) orderStats[data.status]++;
     });

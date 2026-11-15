@@ -842,3 +842,11 @@
     justify-self: center;
   }
 }
+.sepayContent {
+  margin-top: 3px;
+  max-width: 280px;
+  min-width: 125px;
+  overflow-wrap: anywhere;
+  color: #aab9d1;
+  font-size: 12px;
+}

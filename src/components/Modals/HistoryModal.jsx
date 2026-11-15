@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { X, History, CheckCircle2, Loader2, AlertCircle, Copy, Check, Clock, Flame } from 'lucide-react';
+import { X, History, CheckCircle2, Loader2, AlertCircle, Copy, Check, Clock, Flame, QrCode } from 'lucide-react';
 import styles from './HistoryModal.module.css';
 
 export const HistoryModal = () => {
-  const { activeModal, closeModal, orderHistory, addToast } = useApp();
+  const { activeModal, closeModal, orderHistory, openCheckout, addToast } = useApp();
   const [filter, setFilter] = useState('all'); // 'all' | 'processing' | 'completed'
   const [copiedId, setCopiedId] = useState(null);
 
@@ -60,6 +60,14 @@ export const HistoryModal = () => {
           >
             Hoàn Thành ({orderHistory.filter((o) => o.status === 'completed').length})
           </button>
+          {(filter === 'awaiting_payment' || orderHistory.some(order => order.status === 'awaiting_payment')) && (
+            <button
+              className={`${styles.filterBtn} ${filter === 'awaiting_payment' ? styles.filterActive : ''}`}
+              onClick={() => setFilter('awaiting_payment')}
+            >
+              Chờ thanh toán ({orderHistory.filter(order => order.status === 'awaiting_payment').length})
+            </button>
+          )}
         </div>
 
         {/* Orders List */}
@@ -83,15 +91,17 @@ export const HistoryModal = () => {
 
                   <span
                     className={`${styles.statusBadge} ${
-                      ord.status === 'completed'
+                      ['completed', 'submitted'].includes(ord.status)
                         ? styles.statusSuccess
-                        : ['queued', 'processing', 'partial'].includes(ord.status)
+                        : ['queued', 'processing', 'partial', 'awaiting_payment'].includes(ord.status)
                         ? styles.statusProcess
                         : styles.statusFail
                     }`}
                   >
-                    {ord.status === 'completed' ? (
+                    {['completed', 'submitted'].includes(ord.status) ? (
                       <CheckCircle2 size={12} />
+                    ) : ord.status === 'awaiting_payment' ? (
+                      <Clock size={12} />
                     ) : (
                       <Loader2 size={12} className={styles.spinIcon} />
                     )}
@@ -100,31 +110,31 @@ export const HistoryModal = () => {
                 </div>
 
                 {/* Progress Bar */}
-                <div className={styles.progressSection}>
+                {!['awaiting_payment', 'submitted'].includes(ord.status) && <div className={styles.progressSection}>
                   <div className={styles.progressBarWrapper}>
                     <div
                       className={styles.progressBarFill}
-                      style={{ width: `${ord.progress || (ord.status === 'completed' ? 100 : 50)}%` }}
+                      style={{ width: `${ord.progress ?? 0}%` }}
                     />
                   </div>
                   <div className={styles.progressInfo}>
                     <span>Tiến độ hoàn thành</span>
-                    <strong>{ord.progress || (ord.status === 'completed' ? 100 : 50)}%</strong>
+                    <strong>{ord.progress ?? 0}%</strong>
                   </div>
-                </div>
+                </div>}
 
                 {/* Friend Code & Details */}
                 <div className={styles.cardBottom}>
                   <div className={styles.codeBox}>
                     <span className={styles.codeLabel}>Mã Mời:</span>
-                    <span className={styles.codeText}>{ord.friendCode}</span>
-                    <button
+                    <span className={styles.codeText}>{ord.friendCode || `${ord.chungSucCodes?.length || 0} mã`}</span>
+                    {ord.friendCode && <button
                       className={styles.copyBtn}
                       onClick={() => handleCopyCode(ord.friendCode, ord.id)}
                       title="Sao chép"
                     >
                       {copiedId === ord.id ? <Check size={13} color="#22c55e" /> : <Copy size={13} />}
-                    </button>
+                    </button>}
                   </div>
 
                   <div className={styles.priceDateBox}>
@@ -133,10 +143,16 @@ export const HistoryModal = () => {
                       {ord.amount?.toLocaleString('vi-VN')}đ
                     </span>
                     <span className={styles.dateTag}>
-                      <Clock size={11} /> {ord.createdAt}
+                      <Clock size={11} /> {ord.createdAtText}
                     </span>
                   </div>
                 </div>
+                {ord.payment && (
+                  <button type="button" className={styles.paymentLink} onClick={() => openCheckout(ord)}>
+                    <QrCode size={16} />
+                    {ord.paymentStatus === 'paid' ? 'Đã thanh toán · Xem chi tiết' : 'Xem thanh toán'}
+                  </button>
+                )}
               </div>
             ))
           )}

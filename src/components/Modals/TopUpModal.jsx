@@ -1,19 +1,34 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildVietQrUrl } from '../../utils/vietqr';
-import { X, QrCode, Smartphone, CreditCard, Copy, Check, Sparkles } from 'lucide-react';
+import { X, QrCode, Smartphone, CreditCard, Copy, Check } from 'lucide-react';
 import styles from './TopUpModal.module.css';
 
 export const TopUpModal = () => {
-  const { activeModal, closeModal, user, addToast, paymentInfo } = useApp();
+  const { activeModal, closeModal, openModal, user, addToast, paymentInfo } = useApp();
   const [method, setMethod] = useState('bank'); // 'bank' | 'momo'
   const [selectedAmount, setSelectedAmount] = useState(50000);
   const [copiedField, setCopiedField] = useState(null);
 
   if (activeModal !== 'topup') return null;
 
-  const username = user?.username || 'CSLQ_GUEST';
-  const transferPrefix = String(paymentInfo.transferPrefix || 'UNGHO').trim().toUpperCase();
+  if (!user?.uid || !paymentInfo?.accountNumber || !paymentInfo?.bankCode || !paymentInfo?.accountName) {
+    return (
+      <div className={styles.overlay} onClick={closeModal}>
+        <div className={styles.modal} onClick={event => event.stopPropagation()}>
+          <button className={styles.closeBtn} onClick={closeModal} aria-label="Đóng nạp số dư"><X size={20} /></button>
+          <h3 className={styles.title}>Nạp số dư</h3>
+          {user?.uid
+            ? <p>Chưa tải được tài khoản nhận tiền. Hãy tải lại trang hoặc liên hệ hỗ trợ.</p>
+            : <button type="button" className={styles.methodBtn} onClick={() => openModal('login')}>Đăng nhập để nạp số dư</button>}
+        </div>
+      </div>
+    );
+  }
+
+  const username = user.username;
+  const prefix = String(paymentInfo.transferPrefix || 'UNGHO').trim().toUpperCase();
+  const transferPrefix = ['NAP', 'CSLQ'].includes(prefix) ? 'UNGHO' : prefix;
   const transferContent = `${transferPrefix} ${String(username).trim().replace(/\s+/g, '')}`;
 
   const handleCopy = (text, fieldName) => {
@@ -43,14 +58,11 @@ export const TopUpModal = () => {
         <div className={styles.header}>
           <div className={styles.titleBox}>
             <CreditCard size={20} className={styles.titleIcon} />
-            <h3 className={styles.title}>NẠP TIỀN TỰ ĐỘNG 24/7</h3>
-          </div>
-          <div className={styles.promoBadge}>
-            <Sparkles size={12} />
-            <span>+10% KHUYẾN MÃI</span>
+            <h3 className={styles.title}>NẠP SỐ DƯ</h3>
           </div>
         </div>
 
+        <p>Số dư được cộng sau khi quản trị viên xác nhận khoản nạp.</p>
         {/* Method Selectors */}
         <div className={styles.methodTabs}>
           <button
@@ -157,7 +169,7 @@ export const TopUpModal = () => {
             <div className={styles.infoSide} style={{ width: '100%' }}>
               <div className={styles.bankInfoItem}>
                 <span className={styles.infoKey}>Ví Điện Tử:</span>
-                <span className={styles.infoVal}>MoMo Pay Tự Động</span>
+                <span className={styles.infoVal}>Ví MoMo</span>
               </div>
               <div className={styles.bankInfoItem}>
                 <span className={styles.infoKey}>Số Điện Thoại:</span>

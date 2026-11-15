@@ -34,6 +34,7 @@ async function claimOrder(db, orderRef) {
     const snap = await transaction.get(orderRef);
     if (!snap.exists) return null;
     const data = snap.data();
+    if (data.paymentMethod && data.paymentStatus !== 'paid') return null;
     const target = asNumber(data.biTarget);
     const resumablePartial = data.status === 'partial' && asNumber(data.biDone) < target;
     const pendingBatch = data.status === 'processing' && data.qvtoolBatchPending === true;

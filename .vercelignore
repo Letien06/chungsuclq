@@ -1,3 +1,6 @@
 backend/
 functions/
 render.yaml.bak
+.env*
+chrome-debug/
+mobile-check*.png

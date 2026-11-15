@@ -84,7 +84,7 @@ app.get('/api/payment-info', async (_req, res) => {
   try {
     const { getFirestore } = require('firebase-admin/firestore');
     const doc = await getFirestore().collection('settings').doc('payment_info').get();
-    res.json({ paymentInfo: toPublicPaymentInfo(doc.exists ? doc.data() : config.defaultPaymentInfo) });
+    res.json({ paymentInfo: doc.exists ? toPublicPaymentInfo(doc.data()) : null });
   } catch (error) {
     console.error('[API] Get public payment info error:', error);
     res.status(500).json({ error: error.message });

@@ -20,6 +20,9 @@ const router = express.Router();
  * Body: { chungSucCode, packageId, quantity }
  */
 router.post('/', requireFirebaseUser, orderRateLimit, async (req, res) => {
+  if (req.body?.paymentMethod && req.body.paymentMethod !== 'balance') {
+    return res.status(400).json({ error: 'Chuyển khoản SePay chỉ được hỗ trợ trên máy chủ Render.' });
+  }
   try {
     const { chungSucCode, packageId } = req.body;
     const clientRequestId = String(req.body.clientRequestId || '').trim().slice(0, 120);

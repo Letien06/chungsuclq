@@ -224,6 +224,34 @@
   font-size: 14px;
 }
 
+.checkoutActions {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.checkoutActions button {
+  font-size: 16px;
+  letter-spacing: normal;
+  text-align: center;
+}
+
+.checkoutActions button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+  transform: none;
+}
+
+.walletButton {
+  background: #1b2638;
+  border-color: #38475d;
+  box-shadow: none;
+}
+
+.walletButton:hover {
+  box-shadow: none;
+}
+
 /* On phones the checkout summary stays in the document flow so it can be
    reviewed before payment without covering the form or support buttons. */
 @media (max-width: 640px) {

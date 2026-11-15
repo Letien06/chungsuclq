@@ -10,6 +10,7 @@ import { TopUpModal } from './components/Modals/TopUpModal';
 import { HistoryModal } from './components/Modals/HistoryModal';
 import { EventGuideModal } from './components/Modals/EventGuideModal';
 import { OrderSuccessModal } from './components/Modals/OrderSuccessModal';
+import { SepayCheckout } from './components/Modals/SepayCheckout';
 import { ToastContainer } from './components/Toast/ToastContainer';
 import { AdminPage } from './pages/Admin/AdminPage';
 
@@ -34,6 +35,7 @@ function MainSite() {
       <HistoryModal />
       <EventGuideModal />
       <OrderSuccessModal />
+      <SepayCheckout />
 
       {/* Dynamic Toast Notifications */}
       <ToastContainer />

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { QuantitySelector } from '../QuantitySelector/QuantitySelector';
-import { CreditCard, ShoppingCart, Zap, Sparkles, AlertCircle, CheckCircle } from 'lucide-react';
+import { CreditCard, ShoppingCart, Zap, AlertCircle, QrCode } from 'lucide-react';
 import styles from './OrderSummary.module.css';
 
 export const OrderSummary = () => {
@@ -9,16 +9,17 @@ export const OrderSummary = () => {
     user,
     currentPackage,
     effectiveQty,
-    unitPrice,
-    originalTotalPrice,
     totalPrice,
     totalBi,
-    discountAmount,
+    sepayAvailable,
+    isSubmitting,
     handleOrderSubmit,
     openModal
   } = useApp();
 
-  const isBalanceEnough = user && user.balance >= totalPrice;
+  const signedIn = Boolean(user?.uid);
+  const isBalanceEnough = signedIn && user.balance >= totalPrice;
+  const showSepay = signedIn && sepayAvailable && totalPrice > 0;
 
   return (
     <div className={styles.summaryCard}>
@@ -76,16 +77,10 @@ export const OrderSummary = () => {
         <span className={styles.totalAmount}>{totalPrice.toLocaleString('vi-VN')}đ</span>
       </div>
 
-      {/* User Member Discount Hint */}
-      {!user ? (
-        <div className={styles.memberNotice} onClick={() => openModal('login')}>
-          <Sparkles size={14} className={styles.sparkleIcon} />
-          <span>Đăng Nhập Để Được Giá Ưu Đãi & Lưu Đơn</span>
-        </div>
-      ) : (
+      {signedIn && (
         <div className={styles.balanceStatus}>
           <span>Số dư hiện tại: <strong>{user.balance.toLocaleString('vi-VN')}đ</strong></span>
-          {!isBalanceEnough && (
+          {!isBalanceEnough && !showSepay && (
             <button className={styles.inlineTopup} onClick={() => openModal('topup')}>
               + Nạp thêm
             </button>
@@ -93,23 +88,40 @@ export const OrderSummary = () => {
         </div>
       )}
 
-      {/* Main Action Button */}
-      {!user ? (
-        <button className={styles.ctaButton} onClick={handleOrderSubmit}>
-          <ShoppingCart size={18} />
-          <span>ĐĂNG NHẬP ĐỂ MUA</span>
-        </button>
-      ) : isBalanceEnough ? (
-        <button className={`${styles.ctaButton} ${styles.payNowBtn}`} onClick={handleOrderSubmit}>
-          <Zap size={18} />
-          <span>THANH TOÁN NGAY ({totalPrice.toLocaleString('vi-VN')}đ)</span>
-        </button>
-      ) : (
-        <button className={`${styles.ctaButton} ${styles.needTopupBtn}`} onClick={() => openModal('topup')}>
-          <AlertCircle size={18} />
-          <span>NẠP TIỀN ĐỂ TIẾP TỤC (Thiếu {(totalPrice - user.balance).toLocaleString('vi-VN')}đ)</span>
-        </button>
-      )}
+      <div className={styles.checkoutActions}>
+        {showSepay && (
+          <button type="button" className={styles.ctaButton} disabled={isSubmitting} onClick={() => handleOrderSubmit('sepay')}>
+            <QrCode size={18} />
+            {isSubmitting ? 'Đang tạo đơn…' : 'Chuyển khoản qua SePay'}
+          </button>
+        )}
+        {!signedIn ? (
+          <button type="button" className={styles.ctaButton} onClick={() => openModal('login')}>
+            <ShoppingCart size={18} />
+            Đăng nhập để mua
+          </button>
+        ) : isBalanceEnough ? (
+          <button
+            type="button"
+            className={`${styles.ctaButton} ${showSepay ? styles.walletButton : styles.payNowBtn}`}
+            disabled={isSubmitting}
+            onClick={() => handleOrderSubmit('balance')}
+          >
+            <Zap size={18} />
+            {isSubmitting ? 'Đang gửi đơn…' : totalPrice === 0 ? 'Đặt gói miễn phí' : 'Thanh toán bằng số dư'}
+          </button>
+        ) : !showSepay && (
+          <button
+            type="button"
+            className={`${styles.ctaButton} ${styles.needTopupBtn}`}
+            disabled={isSubmitting}
+            onClick={() => openModal('topup')}
+          >
+            <AlertCircle size={18} />
+            Nạp thêm số dư
+          </button>
+        )}
+      </div>
     </div>
   );
 };

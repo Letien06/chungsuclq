@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { PACKAGES, BANK_PAYMENT_INFO } from '../data/packages';
+import { PACKAGES } from '../data/packages';
 import * as api from '../services/api';
 import { signInWithGoogle, signOutUser, getCurrentUserIdToken } from '../services/firebaseAuth';
 import confetti from 'canvas-confetti';
@@ -12,6 +12,32 @@ import {
 
 const AppContext = createContext();
 
+function formatOrder(order) {
+  const bi = Number(order.biTarget ?? order.totalBi ?? order.bi ?? 0);
+  const biDone = Number(order.biDone ?? (order.status === 'completed' ? bi : 0));
+  const statusText = {
+    awaiting_payment: order.paymentStatus === 'pending_review' ? 'Chờ đối soát' : 'Chờ chuyển khoản',
+    submitted: 'Đã chuyển các mã sang xử lý',
+    queued: 'Đang chờ xử lý',
+    processing: `Đang cày (${biDone}/${bi} vé nhảy)`,
+    partial: `Hoàn thành một phần (${biDone}/${bi} vé nhảy)`,
+    failed: 'Xử lý dịch vụ thất bại',
+    completed: 'Hoàn thành',
+  }[order.status] || 'Đang chờ xử lý';
+  return {
+    ...order,
+    id: order.id || order.orderId,
+    friendCode: order.chungSucCode || order.friendCode || '',
+    packageName: order.packageName || order.packageId || 'Gói dịch vụ',
+    amount: Number(order.amount ?? 0),
+    bi,
+    biDone,
+    statusText,
+    progress: bi > 0 ? Math.min(100, Math.round(100 * biDone / bi)) : 0,
+    createdAtText: order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '—',
+  };
+}
+
 // Browser storage can contain stale/truncated data (for example after a
 // deploy or an interrupted write). Never let one malformed localStorage
 // value crash the whole React tree; fall back to the safe default instead.
@@ -23,7 +49,7 @@ const readStoredJson = (key, fallback = null) => {
     return parsed ?? fallback;
   } catch (error) {
     console.warn(`[Storage] Ignoring invalid ${key} value`, error);
-    try { localStorage.removeItem(key); } catch (_) { /* storage may be unavailable */ }
+    try { localStorage.removeItem(key); } catch { /* storage may be unavailable */ }
     return fallback;
   }
 };
@@ -51,11 +77,10 @@ export const AppProvider = ({ children }) => {
   const [note, setNote] = useState('');
 
   // 3. Order History State
-  // Order history is server-owned. Do not seed a new browser with demo orders.
-  const [orderHistory, setOrderHistory] = useState(() => {
-    const saved = readStoredJson('cslq_orders', []);
-    return Array.isArray(saved) ? saved.filter((order) => order && order.id && order.userId) : [];
-  });
+  const [orderHistory, setOrderHistory] = useState([]);
+  const [checkoutOrder, setCheckoutOrder] = useState(null);
+  const [sepayAvailable, setSepayAvailable] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // 4. Modal States
   const [activeModal, setActiveModal] = useState(null);
@@ -70,6 +95,9 @@ export const AppProvider = ({ children }) => {
   // 7. Polling refs for active orders
   const pollingRef = useRef(new Map());
   const submittingOrderRef = useRef(false);
+  const submissionAttemptRef = useRef(null);
+  const userId = user?.uid;
+  const viewingHistory = activeModal === 'history';
 
   // Sync to localStorage
   useEffect(() => {
@@ -84,68 +112,56 @@ export const AppProvider = ({ children }) => {
   }, [user]);
 
   useEffect(() => {
-    localStorage.setItem('cslq_orders', JSON.stringify(orderHistory));
-  }, [orderHistory]);
+    try { localStorage.removeItem('cslq_orders'); } catch { /* Storage may be unavailable. */ }
+  }, []);
 
-  // Replace any legacy/local placeholder history with the authenticated
-  // user's real Firestore orders. Anonymous users must see an empty history.
   useEffect(() => {
     let cancelled = false;
-    if (!user?.uid) {
+    setSepayAvailable(false);
+    if (userId) {
+      api.getCheckoutAvailability().then(data => {
+        if (!cancelled) setSepayAvailable(data.enabled === true);
+      }).catch(() => { /* Checkout remains unavailable while the API is unreachable. */ });
+    }
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  // Refresh when the customer returns to History, including after closing a QR.
+  useEffect(() => {
+    let cancelled = false;
+    if (!userId) {
       setOrderHistory([]);
-      try { localStorage.removeItem('cslq_orders'); } catch (_) { /* ignore */ }
+      setTickerItems([]);
       return undefined;
     }
-    api.listOrders({ limit: 50 })
+    api.listOrders({ limit: 200, mine: 1 })
       .then((data) => {
         if (cancelled) return;
-        const realOrders = (data.orders || []).map((order) => {
-          const target = Number(order.biTarget || order.totalBi || order.bi || 0);
-          const done = Number(order.biDone || (order.status === 'completed' ? target : 0));
-          const progress = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : 0;
-          const statusText = order.status === 'completed'
-            ? 'Hoàn thành'
-            : order.status === 'failed'
-              ? `Thất bại: ${order.error || 'Lỗi không xác định'}`
-              : order.status === 'partial'
-                ? `Hoàn thành 1 phần (${done}/${target} Vé nhảy)`
-                : order.status === 'processing'
-                  ? `Đang cày (${done}/${target} Vé nhảy)`
-                  : 'Đang chờ hệ thống xử lý...';
-          return {
-            ...order,
-            friendCode: order.chungSucCode || order.friendCode || '',
-            packageName: order.packageName || order.packageId || 'Gói dịch vụ',
-            bi: target,
-            biDone: done,
-            amount: Number(order.amount ?? order.price ?? 0),
-            progress,
-            statusText,
-            createdAt: order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '—',
-          };
-        });
+        const realOrders = (data.orders || []).filter(order => order.userId === userId).map(formatOrder);
         setOrderHistory(realOrders);
-        setTickerItems(realOrders.slice(0, 10).map((order) => ({
+        setTickerItems(realOrders.filter(order => !['awaiting_payment', 'submitted'].includes(order.status)).slice(0, 10).map((order) => ({
           id: `order-${order.id}`,
-          user: `${String(order.customerName || user.displayName || 'Khách').slice(0, 3)}***`,
+          user: `${String(order.customerName || 'Khách').slice(0, 3)}***`,
           packageName: order.packageName,
           code: order.friendCode,
           bi: order.bi,
           status: order.status === 'completed' ? 'HOÀN THÀNH' : 'ĐANG XỬ LÝ',
           price: order.amount,
-          time: order.createdAt,
+          time: order.createdAtText,
         })));
       })
       .catch((error) => console.warn('[History] Could not load real orders:', error));
     return () => { cancelled = true; };
-  }, [user?.uid]);
+  }, [userId, viewingHistory]);
 
-  // Cleanup polling on unmount
+  // Stop order polling when the customer session changes.
   useEffect(() => {
+    const activePolls = pollingRef.current;
     return () => {
-      pollingRef.current.forEach((intervalId) => clearInterval(intervalId));
+      activePolls.forEach((intervalId) => clearInterval(intervalId));
+      activePolls.clear();
     };
-  }, []);
+  }, [userId]);
 
   // Toast Helper
   const addToast = (title, message, type = 'info') => {
@@ -164,7 +180,6 @@ export const AppProvider = ({ children }) => {
   const loginWithGoogle = async () => {
     try {
       const googleUser = await signInWithGoogle();
-      const savedUser = localStorage.getItem('cslq_user_' + googleUser.uid);
       // A new Firebase account must start at zero. Credit is only changed by
       // a verified top-up/order flow; never grant a demo balance on sign-in.
       const savedProfile = readStoredJson('cslq_user_' + googleUser.uid, null);
@@ -201,43 +216,15 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  const login = (username, customBalance = 0) => {
-    const newUser = {
-      username: username || 'Gamer_VIP',
-      displayName: username || 'Chiến Tướng LQ',
-      balance: customBalance,
-      isVip: false,
-      avatar: 'https://cdn-icons-png.flaticon.com/512/3408/3408545.png'
-    };
-    setUser(newUser);
-    addToast('Đăng nhập thành công', `Chào mừng ${newUser.displayName} trở lại!`, 'success');
-    closeModal();
-  };
-
   const logout = async () => {
     try {
       await signOutUser();
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
     setUser(null);
-    addToast('Đã đăng xuất', 'Hẹn gặp lại bạn!', 'info');
-  };
-
-  const topUpBalance = (amount) => {
-    if (!user) {
-      const guestUser = {
-        username: 'Khach_Hang',
-        displayName: 'Khách Hàng',
-        balance: amount,
-        isVip: false,
-        avatar: 'https://cdn-icons-png.flaticon.com/512/3408/3408545.png'
-      };
-      setUser(guestUser);
-      addToast('Nạp tiền thành công', `Tài khoản đã được cộng ${amount.toLocaleString('vi-VN')}đ`, 'success');
-    } else {
-      setUser((prev) => ({ ...prev, balance: prev.balance + amount }));
-      addToast('Nạp tiền thành công', `Đã cộng ${amount.toLocaleString('vi-VN')}đ vào số dư`, 'success');
-    }
+    setCheckoutOrder(null);
+    submissionAttemptRef.current = null;
     closeModal();
+    addToast('Đã đăng xuất', 'Hẹn gặp lại bạn!', 'info');
   };
 
   // Dynamic packages & siteInfo state
@@ -254,7 +241,7 @@ export const AppProvider = ({ children }) => {
     zaloUrl: 'https://zalo.me',
     supportHotline: '0988.776.655',
   });
-  const [paymentInfo, setPaymentInfo] = useState(BANK_PAYMENT_INFO);
+  const [paymentInfo, setPaymentInfo] = useState(null);
 
   useEffect(() => {
     const fallbackTitle = `${siteInfo?.brandPrimary || 'CHUNGSUC'}${siteInfo?.brandAccent || 'LIENQUAN'}${siteInfo?.brandDomain || '.COM'} - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc`;
@@ -293,29 +280,12 @@ export const AppProvider = ({ children }) => {
       }
 
       if (paymentResult.status === 'fulfilled' && paymentResult.value?.paymentInfo) {
-        setPaymentInfo((previous) => ({ ...previous, ...paymentResult.value.paymentInfo }));
+        setPaymentInfo(paymentResult.value.paymentInfo);
       } else if (paymentResult.status === 'rejected') {
-        console.warn('Could not load public payment info, using defaults:', paymentResult.reason);
+        console.warn('Could not load public payment info:', paymentResult.reason);
       }
       setPublicConfigReady(true);
     });
-
-    // Admin sessions still receive the full settings payload (including
-    // customized branding/payment info). Public storefront sessions get a
-    // 401 here and safely keep the bundled defaults.
-    api.getSettings()
-      .then((data) => {
-        if (data && data.siteInfo) setSiteInfo(data.siteInfo);
-        if (!data || !data.paymentInfo) return;
-        const serverPaymentInfo = data.paymentInfo;
-        const legacyPrefix = ['NAP', 'CSLQ'].includes(String(serverPaymentInfo.transferPrefix || '').trim().toUpperCase());
-        setPaymentInfo({
-          ...BANK_PAYMENT_INFO,
-          ...serverPaymentInfo,
-          transferPrefix: legacyPrefix ? 'UNGHO' : (serverPaymentInfo.transferPrefix || 'UNGHO'),
-        });
-      })
-      .catch(() => { /* Full settings are admin-only; public defaults remain active. */ });
 
     return () => { cancelled = true; };
   }, []);
@@ -340,6 +310,23 @@ export const AppProvider = ({ children }) => {
   const openModal = (modalName) => setActiveModal(modalName);
   const closeModal = () => setActiveModal(null);
 
+  const openCheckout = (order) => {
+    setCheckoutOrder(order);
+    setActiveModal('sepay');
+  };
+
+  const updateOrder = useCallback((data) => {
+    const order = formatOrder(data);
+    setOrderHistory(prev => {
+      const index = prev.findIndex(item => item.id === order.id);
+      return index < 0
+        ? [order, ...prev]
+        : prev.map(item => item.id === order.id ? { ...item, ...order } : item);
+    });
+    setCheckoutOrder(prev => prev?.id === order.id ? { ...prev, ...order } : prev);
+    return order;
+  }, []);
+
   /**
    * Poll order status from backend
    */
@@ -351,35 +338,8 @@ export const AppProvider = ({ children }) => {
       try {
         const data = await api.getOrderStatus(orderId);
 
-        setOrderHistory((prev) =>
-          prev.map((o) => {
-            if (o.id !== orderId) return o;
-
-            const biDone = data.biDone || 0;
-            const biTarget = data.biTarget || o.bi;
-            const progress = biTarget > 0 ? Math.round((biDone / biTarget) * 100) : 0;
-
-            let statusText = 'Đang chờ xử lý...';
-            if (data.status === 'processing') {
-              statusText = `Đang cày (${biDone}/${biTarget} Vé nhảy)`;
-            } else if (data.status === 'completed') {
-              statusText = 'Hoàn thành 100%';
-            } else if (data.status === 'failed') {
-              statusText = `Thất bại: ${data.error || 'Lỗi không xác định'}`;
-            } else if (data.status === 'partial') {
-              statusText = `Hoàn thành 1 phần (${biDone}/${biTarget} Vé nhảy)`;
-            }
-
-            return {
-              ...o,
-              status: data.status,
-              statusText,
-              progress: Math.min(progress, 100),
-              biDone,
-              completedAt: data.completedAt || o.completedAt,
-            };
-          })
-        );
+        if (!pollingRef.current.has(orderId)) return;
+        updateOrder(data);
 
         // Stop polling if order is done
         if (['completed', 'failed', 'partial'].includes(data.status)) {
@@ -398,12 +358,13 @@ export const AppProvider = ({ children }) => {
     }, 5000); // Poll every 5 seconds
 
     pollingRef.current.set(orderId, intervalId);
-  }, []);
+  }, [updateOrder]);
 
   /**
    * Submit Order - calls real Backend API
    */
-  const handleOrderSubmit = async () => {
+  const handleOrderSubmit = async (paymentMethod = 'balance') => {
+    if (submittingOrderRef.current) return;
     const normalizedFriendCode = normalizeChungSucCode(friendCode);
 
     // 1. Validation
@@ -427,34 +388,25 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    // 2. Check balance if user logged in
-    if (user && user.balance < totalPrice) {
+    if (paymentMethod === 'balance' && user && user.balance < totalPrice) {
       addToast('Số dư không đủ', `Bạn còn thiếu ${(totalPrice - user.balance).toLocaleString('vi-VN')}đ.`, 'warning');
       openModal('topup');
       return;
     }
 
-    if (!user) {
-      addToast('Yêu cầu đăng nhập', 'Vui lòng đăng nhập hoặc nạp tiền!', 'warning');
+    if (!user?.uid) {
+      addToast('Yêu cầu đăng nhập', 'Vui lòng đăng nhập Google để đặt dịch vụ.', 'warning');
       openModal('login');
       return;
     }
 
-    // A stale demo/localStorage user is not proof of authentication. Verify
-    // the live Firebase session before checking balance or creating anything.
-    const idToken = await getCurrentUserIdToken();
-    if (!idToken) {
-      setUser(null);
-      addToast('Yêu cầu đăng nhập Google', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'warning');
-      openModal('login');
-      return;
-    }
-
-    if (submittingOrderRef.current) {
-      addToast('Đang gửi đơn', 'Đơn của bạn đang được gửi, vui lòng chờ một chút.', 'info');
+    const codesList = isBulk ? parsedBulkCodes : [normalizedFriendCode];
+    if (paymentMethod === 'sepay' && (codesList.length > 100 || new Set(codesList).size !== codesList.length)) {
+      addToast('Kiểm tra mã mời', 'Mỗi lần chuyển khoản hỗ trợ tối đa 100 mã mời khác nhau.', 'error');
       return;
     }
     submittingOrderRef.current = true;
+    setIsSubmitting(true);
 
     // Package IDs are shared by the frontend settings and the backend.
     // Keep legacy aliases for old settings documents only.
@@ -466,81 +418,74 @@ export const AppProvider = ({ children }) => {
     };
     const backendPackageId = legacyPackageMap[currentPackage.id] || currentPackage.id || 'test_the_lsr';
 
-    const codesList = isBulk ? parsedBulkCodes : [normalizedFriendCode];
+    const orderQuantity = isBulk ? 1 : quantity;
+    const fingerprint = JSON.stringify([user.uid, paymentMethod, backendPackageId, codesList, orderQuantity]);
+    if (submissionAttemptRef.current?.fingerprint !== fingerprint) {
+      submissionAttemptRef.current = {
+        fingerprint,
+        id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      };
+    }
+    const submissionId = submissionAttemptRef.current.id;
 
-    // 4. Call Backend API for each code
     try {
-      let serverBalanceAfter = null;
-      const submissionId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      for (const [codeIndex, code] of codesList.entries()) {
-        const result = await api.createOrder({
-          chungSucCode: code,
-          packageId: backendPackageId,
-          quantity: isBulk ? 1 : quantity,
-          clientRequestId: `${submissionId}:${codeIndex}`,
-        });
-        if (Number.isFinite(Number(result.balanceAfter))) serverBalanceAfter = Number(result.balanceAfter);
-
-        const newOrder = {
-          id: result.orderId,
-          userId: user.uid,
-          customerName: user.displayName || user.email,
-          packageId: currentPackage.id,
-          packageName: currentPackage.name,
-          friendCode: code,
-          codes: [code],
-          bi: totalBi / codesList.length,
-          quantity: isBulk ? 1 : quantity,
-          amount: totalPrice / codesList.length,
-          note: note.trim(),
-          status: 'queued',
-          statusText: 'Đang chờ hệ thống xử lý...',
-          progress: 5,
-          createdAt: new Date().toLocaleString('vi-VN'),
-          completedAt: null,
-        };
-
-        // Add to history
-        setOrderHistory((prev) => [newOrder, ...prev]);
-
-        // Start polling for this order
-        startPolling(result.orderId);
-
-        // Add to ticker
-        const newTicker = {
-          id: 'tk_' + Date.now(),
-          user: (user.displayName || 'Gamer').substring(0, 3) + '***',
-          packageName: currentPackage.name,
-          bi: totalBi / codesList.length,
-          status: 'ĐANG XỬ LÝ',
-          price: totalPrice / codesList.length,
-          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-        };
-        setTickerItems((prev) => [newTicker, ...prev.slice(0, 10)]);
+      if (!await getCurrentUserIdToken()) {
+        setUser(null);
+        addToast('Yêu cầu đăng nhập Google', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'warning');
+        openModal('login');
+        return;
       }
 
-      // Deduct balance
-      setUser((prev) => ({
-        ...prev,
-        balance: serverBalanceAfter === null ? Math.max(0, prev.balance - totalPrice) : serverBalanceAfter,
-        balanceSource: 'server',
-      }));
+      if (paymentMethod === 'sepay') {
+        const result = await api.createOrder({
+          chungSucCode: isBulk ? undefined : normalizedFriendCode,
+          chungSucCodes: isBulk ? codesList : undefined,
+          packageId: backendPackageId,
+          quantity: orderQuantity,
+          clientRequestId: submissionId,
+          paymentMethod,
+        });
+        if (!result.payment?.code) throw new Error('Máy chủ chưa trả về thông tin chuyển khoản.');
+        openCheckout(updateOrder(result));
+      } else {
+        const createdOrders = [];
+        for (const [index, code] of codesList.entries()) {
+          const result = await api.createOrder({
+            chungSucCode: code,
+            packageId: backendPackageId,
+            quantity: orderQuantity,
+            clientRequestId: `${submissionId}:${index}`,
+          });
+          const order = updateOrder(result);
+          createdOrders.push(order);
+          if (typeof result.balanceAfter === 'number') {
+            setUser(prev => prev?.uid === user.uid
+              ? { ...prev, balance: result.balanceAfter, balanceSource: 'server' }
+              : prev);
+          }
+          if (['queued', 'processing'].includes(order.status)) startPolling(order.id);
+        }
 
-      // Confetti
-      try {
-        confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-      } catch (e) { /* fallback */ }
+        if (createdOrders.some(order => order.duplicate)) {
+          const data = await api.getMyBalance().catch(() => null);
+          if (typeof data?.balance === 'number') {
+            setUser(prev => prev?.uid === user.uid ? { ...prev, balance: data.balance, balanceSource: 'server' } : prev);
+          }
+        }
 
-      setLastCompletedOrder({
-        id: 'BATCH',
-        packageName: currentPackage.name,
-        bi: totalBi,
-        amount: totalPrice,
-      });
-      openModal('success');
-      addToast('Đặt hàng thành công!', `${codesList.length} đơn đang được hệ thống cày tự động!`, 'success');
+        const firstOrder = createdOrders[0];
+        setLastCompletedOrder({
+          ...firstOrder,
+          friendCode: createdOrders.length === 1 ? firstOrder.friendCode : `${createdOrders.length} mã mời`,
+          bi: createdOrders.reduce((sum, order) => sum + order.bi, 0),
+          amount: createdOrders.reduce((sum, order) => sum + order.amount, 0),
+        });
+        try { confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } }); } catch { /* Optional effect. */ }
+        openModal('success');
+        addToast('Đã đặt hàng', 'Xem tiến độ trong lịch sử đơn hàng.', 'success');
+      }
 
-      // Reset inputs
+      submissionAttemptRef.current = null;
       setFriendCode('');
       setBulkCodesText('');
       setNote('');
@@ -549,6 +494,7 @@ export const AppProvider = ({ children }) => {
       addToast('Lỗi đặt hàng', err.message || 'Không thể kết nối server', 'error');
     } finally {
       submittingOrderRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -556,10 +502,8 @@ export const AppProvider = ({ children }) => {
     <AppContext.Provider
       value={{
         user,
-        login,
         loginWithGoogle,
         logout,
-        topUpBalance,
         packages,
         siteInfo,
         paymentInfo,
@@ -587,6 +531,11 @@ export const AppProvider = ({ children }) => {
         totalBi,
         discountAmount,
         orderHistory,
+        checkoutOrder: checkoutOrder?.userId === user?.uid ? checkoutOrder : null,
+        openCheckout,
+        updateOrder,
+        sepayAvailable,
+        isSubmitting,
         activeModal,
         openModal,
         closeModal,

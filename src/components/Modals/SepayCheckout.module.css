@@ -1,0 +1,113 @@
+.dialog {
+  width: min(calc(100% - 24px), 560px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(14px, 4vw, 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #111827;
+  color: #f8fafc;
+  border: 1px solid #35445d;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .45);
+}
+
+.dialog::backdrop { background: rgba(2, 6, 16, .78); }
+
+.header, .order, .copyRow, .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 10px;
+}
+
+.header { align-items: flex-start; margin-bottom: 14px; }
+.header h2 { font-size: clamp(17px, 5vw, 22px); line-height: 1.25; }
+.header p, .order p, .muted, .details dt { color: #a4b2c7; font-size: 13px; }
+.header p, .order p { margin-top: 3px; overflow-wrap: anywhere; }
+
+.order {
+  padding: 12px;
+  background: #192337;
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+
+.order div { min-width: 0; overflow-wrap: anywhere; }
+.amount { color: #ffc36d; font-size: 21px; }
+
+.paid, .waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.paid { color: #86efac; background: #132c25; }
+.waiting { color: #fde68a; background: #342b19; }
+.statusDetail { display: block; color: #dbeafe; font-size: 12px; }
+
+.transfer {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(12px, 3vw, 22px);
+  margin: 14px 0;
+}
+
+.qr {
+  display: block;
+  justify-self: center;
+  width: min(100%, 176px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: white;
+}
+
+.details {
+  display: grid;
+  margin: 0;
+  gap: 8px;
+  min-width: 0;
+}
+
+.details dd {
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.copyRow span { min-width: 0; user-select: text; }
+.iconButton, .actions button {
+  border: 1px solid #34455f;
+  border-radius: 8px;
+  background: #202c40;
+  color: #eff6ff;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.actions { flex-wrap: wrap; margin-top: 14px; }
+.actions button { flex: 1 1 145px; min-height: 40px; padding: 7px 10px; }
+.iconButton:hover, .actions button:hover { background: #2c3c55; }
+.muted { margin-top: 10px; line-height: 1.45; }
+
+@media (max-width: 500px) {
+  .transfer { grid-template-columns: minmax(0, 1fr); }
+  .qr { width: min(100%, 156px); }
+}

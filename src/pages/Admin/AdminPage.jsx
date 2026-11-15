@@ -4,6 +4,7 @@ import * as api from '../../services/api';
 import { BANK_PAYMENT_INFO } from '../../data/packages';
 import { buildVietQrUrl, VIETQR_BANKS } from '../../utils/vietqr';
 import { signInWithGoogle, signOutUser, waitForAuthReady } from '../../services/firebaseAuth';
+import { PaymentTransactions } from './PaymentTransactions';
 
 const ADMIN_EMAIL = 'letiendk06@gmail.com';
 
@@ -500,6 +501,8 @@ export function AdminPage() {
   }
 
   const statusColors = {
+    awaiting_payment: '#8a4e18',
+    submitted: '#057552',
     queued: '#f59e0b',
     processing: '#3b82f6',
     completed: '#10b981',
@@ -508,6 +511,8 @@ export function AdminPage() {
   };
 
   const statusLabels = {
+    awaiting_payment: 'Chờ thanh toán',
+    submitted: 'Đã gửi mã vào hàng chờ',
     queued: 'Đang chờ',
     processing: 'Đang xử lý',
     completed: 'Hoàn thành',
@@ -562,6 +567,7 @@ export function AdminPage() {
           { id: 'accounts', label: '👥 Kho ACC' },
           { id: 'branding', label: '🌐 Tên Miền & Logo' },
           { id: 'payment', label: '💳 Tài khoản nhận tiền' },
+          { id: 'sepay', label: 'Giao dịch SePay' },
           { id: 'settings', label: '⚙️ Giá & Gói Cước' },
           { id: 'test', label: '🧪 Test QVTool API' },
         ].map((tab) => (
@@ -667,13 +673,14 @@ export function AdminPage() {
                     <th>Gói</th>
                     <th>Vé nhảy</th>
                     <th>Trạng thái</th>
+                    <th>Thanh toán</th>
                     <th>Thời gian</th>
                   </tr>
                 </thead>
                 <tbody>
                   {orders.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className={styles.emptyRow}>
+                      <td colSpan={7} className={styles.emptyRow}>
                         Chưa có đơn hàng nào
                       </td>
                     </tr>
@@ -681,7 +688,7 @@ export function AdminPage() {
                     orders.map((order) => (
                       <tr key={order.id}>
                         <td className={styles.orderId}>{order.id}</td>
-                        <td className={styles.code}>{order.chungSucCode}</td>
+                        <td className={styles.code}>{order.chungSucCode || `${order.chungSucCodes?.length || 0} mã`}</td>
                         <td>{order.packageName}</td>
                         <td>
                           {order.biDone || 0}/{order.biTarget || 0}
@@ -694,6 +701,16 @@ export function AdminPage() {
                             {statusLabels[order.status] || order.status}
                           </span>
                         </td>
+                        <td>
+                          {order.payment ? (
+                            <>
+                              <div>{order.paymentStatus === 'paid' ? 'Đã thanh toán' : order.paymentStatus === 'pending_review' ? 'Chờ đối soát' : 'Chờ chuyển khoản'}</div>
+                              <div className={styles.sepayContent}>{order.payment.code} · {order.amount.toLocaleString('vi-VN')}đ</div>
+                            </>
+                          ) : order.checkoutId ? (
+                            <div className={styles.sepayContent}>Đơn gộp #{order.checkoutId}</div>
+                          ) : '—'}
+                        </td>
                         <td className={styles.timeCell}>
                           {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '—'}
                         </td>
@@ -705,6 +722,8 @@ export function AdminPage() {
             </div>
           </div>
         )}
+
+        {activeTab === 'sepay' && <PaymentTransactions />}
 
         {/* ========== USERS ========== */}
         {activeTab === 'users' && (

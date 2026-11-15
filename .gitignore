@@ -42,3 +42,4 @@ backend/data/*.png
 
 .vercel
 .env*
+!backend/.env.example

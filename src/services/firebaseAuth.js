@@ -55,7 +55,7 @@ export async function signOutUser() {
 // belongs to a signed-in Firebase user. Never send the client-side user
 // object as proof of identity.
 export async function getCurrentUserIdToken(forceRefresh = false) {
-  const currentUser = auth.currentUser || await authReady;
+  const currentUser = await waitForAuthReady();
   if (!currentUser) return null;
   return currentUser.getIdToken(forceRefresh);
 }
@@ -64,7 +64,8 @@ export async function getCurrentUserIdToken(forceRefresh = false) {
 // deciding whether to show a login form. This prevents the admin login card
 // from flashing for an already authenticated administrator on reload.
 export async function waitForAuthReady() {
-  return auth.currentUser || await authReady;
+  await authReady;
+  return auth.currentUser;
 }
 
 export { onAuthStateChanged };
