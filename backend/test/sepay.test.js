@@ -63,6 +63,7 @@ before(async () => {
   app.use('/api/workers/modk8', require('../src/routes/modk8Runner'));
   app.use('/api/admin/orders', requireAdminGoogleUser(config), require('../src/routes/adminOrders'));
   app.use('/api/admin/event-mode', requireAdminGoogleUser(config), require('../src/routes/eventMode'));
+  app.use('/api/accounts', requireAdminGoogleUser(config), require('../src/routes/accounts'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -871,4 +872,45 @@ test('a stopped or uncertain MODK8 submission never goes back to the automatic s
   assert.equal((await uncertain.get()).data().status, 'provider_processing');
   assert.notEqual((await runnerRequest('/claim', key)).data.order?.id, uncertain.id);
   assert.equal((await request(runnerSettings, { user: admin, method: 'DELETE' })).status, 200);
+});
+
+test('only verified admins can view and export the whole ACC inventory without password fields', async () => {
+  const first = db.collection('accounts').doc('inventory-fixture-01');
+  const second = db.collection('accounts').doc('inventory-fixture-02');
+  await Promise.all([
+    first.set({ username: 'fixture-inventory-a', status: 'available', password: 'test-secret-alpha' }),
+    second.set({ username: 'fixture-inventory-b', status: 'dead', password: 'test-secret-bravo' }),
+  ]);
+  for (const path of ['/accounts/inventory', '/accounts/export']) {
+    assert.equal((await request(path)).status, 401);
+    assert.equal((await request(path, { user: customer })).status, 403);
+  }
+  assert.equal((await request('/accounts/inventory?cursor=invalid%2Fid', { user: admin })).status, 400);
+
+  const accounts = [];
+  let cursor = null;
+  do {
+    const query = new URLSearchParams({ limit: '1', ...(cursor && { cursor }) });
+    const page = await request(`/accounts/inventory?${query}`, { user: admin });
+    assert.equal(page.status, 200);
+    assert.equal(page.data.accounts.length, 1);
+    accounts.push(...page.data.accounts);
+    cursor = page.data.nextCursor;
+  } while (cursor);
+  assert.equal(accounts.find(row => row.id === first.id).username, 'fixture-inventory-a');
+  assert.equal(accounts.find(row => row.id === second.id).status, 'Đã hỏng');
+  assert.equal(new Set(accounts.map(row => row.id)).size, accounts.length);
+  assert.equal(accounts.some(row => Object.hasOwn(row, 'password')), false);
+
+  const response = await fetch(base + '/accounts/export', { headers: { Authorization: `Bearer ${admin.token}` } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/plain; charset=utf-8/i);
+  assert.match(response.headers.get('content-disposition'), /attachment; filename="danh-sach-kho-acc\.txt"/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const file = await response.text();
+  assert.match(file, /^Tên đăng nhập\tTrạng thái\r\n/);
+  assert.match(file, /fixture-inventory-a\tSẵn sàng/);
+  assert.match(file, /fixture-inventory-b\tĐã hỏng/);
+  assert.doesNotMatch(file, /test-secret-(alpha|bravo)/);
+  assert.equal(file.trimEnd().split('\r\n').length, accounts.length + 1);
 });

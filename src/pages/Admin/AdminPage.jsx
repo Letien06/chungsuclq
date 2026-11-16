@@ -7,6 +7,7 @@ import { signInWithGoogle, signOutUser, waitForAuthReady } from '../../services/
 import { PaymentTransactions } from './PaymentTransactions';
 import { Modk8Orders } from './Modk8Orders';
 import { EventModeSettings } from './EventModeSettings';
+import { AccountInventory } from './AccountInventory';
 
 const ADMIN_EMAIL = 'letiendk06@gmail.com';
 const syncedChestIds = new Set(['ruong_skin_ss', 'ruong_ss', 'full_3_ruong', 'full_ruong']);
@@ -903,6 +904,7 @@ export function AdminPage() {
         {/* ========== ACCOUNTS ========== */}
         {activeTab === 'accounts' && (
           <div>
+            <AccountInventory />
             <h2 className={styles.sectionTitle}>👥 Import ACC Worker</h2>
             <div className={styles.importSection}>
               <p className={styles.importHint}>

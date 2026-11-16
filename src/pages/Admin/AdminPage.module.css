@@ -405,6 +405,30 @@
   font-style: italic;
 }
 
+.accountInventory {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.accountInventoryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.accountInventoryHeader .sectionTitle,
+.accountInventoryHeader .modk8Actions,
+.accountInventory .settingsHint {
+  margin: 0;
+}
+
+.accountUsername {
+  overflow-wrap: anywhere;
+}
+
 /* ============================
    Account Import
    ============================ */

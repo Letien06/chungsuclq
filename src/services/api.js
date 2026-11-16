@@ -14,7 +14,7 @@ const API_BASE = import.meta.env.VITE_API_URL || (
 /**
  * Helper to make API requests
  */
-async function apiRequest(path, { authenticated = true, headers: requestHeaders, ...options } = {}) {
+async function apiRequest(path, { authenticated = true, headers: requestHeaders, responseType = 'json', ...options } = {}) {
   const url = `${API_BASE}${path}`;
   const headers = new Headers(requestHeaders);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -40,7 +40,7 @@ async function apiRequest(path, { authenticated = true, headers: requestHeaders,
     throw error;
   }
 
-  return response.json();
+  return responseType === 'blob' ? response.blob() : response.json();
 }
 
 // ==========================================
@@ -94,6 +94,15 @@ export async function getOrderLogs(orderId) {
 
 export async function getAccountStats() {
   return apiRequest('/accounts/stats');
+}
+
+export function listAccountInventory(cursor, signal) {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return apiRequest(`/accounts/inventory${query}`, { signal });
+}
+
+export function exportAccountInventory(signal) {
+  return apiRequest('/accounts/export', { responseType: 'blob', signal });
 }
 
 export async function importAccounts(text) {

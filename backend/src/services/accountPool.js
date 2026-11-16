@@ -7,10 +7,16 @@
  * - Mark accounts as used / cooldown / dead
  * - Track statistics
  */
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getFirestore, FieldPath, FieldValue } = require('firebase-admin/firestore');
 const config = require('../config');
 
 const COLLECTION = 'accounts';
+const INVENTORY_STATUSES = new Map([
+  ['available', 'Sẵn sàng'],
+  ['in_use', 'Đang dùng'],
+  ['cooldown', 'Đang hồi'],
+  ['dead', 'Đã hỏng'],
+]);
 
 /**
  * Get Firestore db instance
@@ -299,6 +305,39 @@ async function getStats() {
   return stats;
 }
 
+function inventoryQuery() {
+  return getDb().collection(COLLECTION).select('username', 'status', 'lastUsedAt').orderBy(FieldPath.documentId());
+}
+
+function inventoryEntry(doc, now) {
+  const { username, status, lastUsedAt } = doc.data();
+  const lastUsed = lastUsedAt?.toMillis?.() ?? 0;
+  const ready = status === 'cooldown' && now - lastUsed >= config.accountCooldownMs;
+  return {
+    id: doc.id,
+    username: typeof username === 'string' ? username : '',
+    status: INVENTORY_STATUSES.get(ready ? 'available' : status) ?? 'Chưa rõ',
+  };
+}
+
+async function listInventory({ limit, cursor }) {
+  let query = inventoryQuery();
+  if (cursor) query = query.startAfter(cursor);
+  const snapshot = await query.limit(limit + 1).get();
+  const now = Date.now();
+  const accounts = snapshot.docs.slice(0, limit).map(doc => inventoryEntry(doc, now));
+  return { accounts, nextCursor: snapshot.size > limit ? accounts.at(-1).id : null };
+}
+
+async function* exportInventory() {
+  const now = Date.now();
+  yield '\uFEFFTên đăng nhập\tTrạng thái\r\n';
+  for await (const document of inventoryQuery().stream()) {
+    const { username, status } = inventoryEntry(document, now);
+    yield `${username.replace(/[\t\r\n]+/g, ' ')}\t${status}\r\n`;
+  }
+}
+
 /**
  * Delete an account from the pool
  * @param {string} accountId
@@ -336,6 +375,8 @@ module.exports = {
   releaseAccounts,
   getAccountsByIds,
   getStats,
+  listInventory,
+  exportInventory,
   deleteAccount,
   purgeDeadAccounts,
 };
