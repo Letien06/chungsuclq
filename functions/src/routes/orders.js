@@ -53,17 +53,21 @@ router.post('/', requireFirebaseUser, orderRateLimit, async (req, res) => {
       : config.defaultPackages;
 
     const pkg = packages[packageId];
-    if (!pkg || pkg.enabled === false || ['25_bi_le', 've_nhay'].includes(packageId)) {
+    const unitPrice = Number(pkg?.price);
+    if (!pkg || pkg.enabled === false || ['25_bi_le', 've_nhay', 'test_the_lsr'].includes(packageId)
+      || !Number.isSafeInteger(unitPrice) || unitPrice <= 0) {
       return res.status(400).json({
         error: 'Gói dịch vụ đã ngừng bán hoặc không được hỗ trợ trên máy chủ này.',
       });
     }
 
-    const unitPrice = Math.max(0, Number(pkg.price) || 0);
     const unitBi = Math.max(0, Number(pkg.totalBi ?? pkg.bi) || 0);
     const unitAccounts = Math.max(1, Number.parseInt(pkg.accRequired, 10) || 1);
     const biPerAccount = Math.max(1, Number.parseInt(pkg.biPerAcc, 10) || Math.ceil(unitBi / unitAccounts) || 38);
     const amount = unitPrice * quantity;
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Tổng tiền đơn hàng không hợp lệ.' });
+    }
     const biTarget = unitBi * quantity;
     const accRequired = unitAccounts * quantity;
 

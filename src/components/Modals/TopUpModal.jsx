@@ -181,7 +181,12 @@ function WalletTopUp({ user, visible, closeModal, refreshBalance }) {
     const controller = new AbortController();
     setLoadIssue('');
     api.getTopUpConfig(controller.signal).then(data => {
-      if (!controller.signal.aborted) setTopUpOptions(data.topUp ?? { enabled: false, amounts: [] });
+      if (controller.signal.aborted) return;
+      const nextOptions = data.topUp ?? { enabled: false, amounts: [] };
+      setTopUpOptions(nextOptions);
+      if (Array.isArray(nextOptions.amounts) && nextOptions.amounts.length > 0) {
+        setSelectedAmount(prev => nextOptions.amounts.includes(prev) ? prev : nextOptions.amounts[0]);
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setLoadIssue('Chưa tải được thông tin nạp tiền.');
     });

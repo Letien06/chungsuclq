@@ -1,0 +1,21 @@
+{
+  "name": "CHUNGSUCLIENQUAN.XYZ - Cày Chung Sức Liên Quân",
+  "short_name": "ChungSucLQ",
+  "description": "Hệ thống cày sự kiện Chung Sức Liên Quân Mobile tự động, an toàn, siêu tốc 24/7.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/sites/chungsuclienquan-com/root/logo.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/sites/chungsuclienquan-com/root/favicon.webp",
+      "sizes": "512x512",
+      "type": "image/webp"
+    }
+  ]
+}

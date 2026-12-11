@@ -7,13 +7,13 @@ export const Footer = () => {
   const { openModal, siteInfo } = useApp();
 
   const brandFullName = siteInfo
-    ? `${siteInfo.brandPrimary || 'CHUNGSUC'}${siteInfo.brandAccent || 'LIENQUAN'}${siteInfo.brandDomain || '.COM'}`
-    : 'CHUNGSUCLIENQUAN.COM';
-  const supportHotline = siteInfo?.supportHotline || '0988.776.655';
+    ? `${siteInfo.brandPrimary || 'CHUNGSUC'}${siteInfo.brandAccent || 'LIENQUAN'}${siteInfo.brandDomain || '.XYZ'}`
+    : 'CHUNGSUCLIENQUAN.XYZ';
+  const supportHotline = String(siteInfo?.supportHotline || '').trim();
   const zaloDigits = supportHotline.replace(/\D/g, '');
-  const zaloUrl = siteInfo?.zaloUrl && siteInfo.zaloUrl !== 'https://zalo.me'
-    ? siteInfo.zaloUrl
-    : (zaloDigits.length >= 9 ? `https://zalo.me/${zaloDigits}` : 'https://zalo.me');
+  const rawZaloUrl = String(siteInfo?.zaloUrl || '').trim();
+  const safeCustomZaloUrl = /^https?:\/\//i.test(rawZaloUrl) && rawZaloUrl !== 'https://zalo.me' ? rawZaloUrl : '';
+  const zaloUrl = safeCustomZaloUrl || (zaloDigits.length >= 9 ? `https://zalo.me/${zaloDigits}` : 'https://zalo.me');
 
   return (
     <footer className={styles.footer}>
@@ -52,7 +52,7 @@ export const Footer = () => {
               </li>
               <li>
                 <button onClick={() => openModal('topup')}>
-                  Nạp Tiền Tự Động (+10%)
+                  Nạp Tiền Tự Động
                 </button>
               </li>
               <li>
@@ -81,7 +81,7 @@ export const Footer = () => {
                 <MessageCircle size={18} className={styles.zaloIcon} />
                 <div className={styles.supportInfo}>
                   <span className={styles.supportLabel}>Zalo CSKH</span>
-                  <span className={styles.supportVal}>{supportHotline}</span>
+                  <span className={styles.supportVal}>{supportHotline || 'Chat trực tuyến'}</span>
                 </div>
               </a>
             </div>

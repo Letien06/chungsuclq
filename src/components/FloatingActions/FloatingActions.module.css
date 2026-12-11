@@ -59,24 +59,20 @@
   animation: pulseSlow 1.5s infinite ease-in-out;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 1024px) {
   .container {
-    bottom: 16px;
+    flex-direction: row;
+    bottom: calc(12px + env(safe-area-inset-bottom));
     right: 12px;
+    gap: 8px;
   }
   .actionBtn {
     width: 40px;
     height: 40px;
+    opacity: 0.92;
   }
-}
-
-/* Keep floating actions above the page edge and browser safe area. */
-@media (max-width: 640px) {
-  .container {
-    bottom: calc(14px + env(safe-area-inset-bottom));
-    right: 10px;
-    gap: 8px;
+  .pulseDot {
+    width: 10px;
+    height: 10px;
   }
-  .actionBtn { width: 40px; height: 40px; }
-  .pulseDot { width: 10px; height: 10px; }
 }

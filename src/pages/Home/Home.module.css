@@ -246,14 +246,14 @@
 }
 
 @media (max-width: 1024px) {
-  .main { padding-top: 20px; }
+  .main { padding-top: 20px; padding-bottom: 84px; }
   .layoutGrid { grid-template-columns: 1fr; }
   .leftColumn { order: 1; }
   .rightColumn { order: 2; }
 }
 
 @media (max-width: 640px) {
-  .main { padding-top: 14px; padding-bottom: 28px; }
+  .main { padding-top: 14px; padding-bottom: 84px; }
   .container { padding-inline: 12px; }
   .layoutGrid { gap: 20px; }
   .layoutGrid,

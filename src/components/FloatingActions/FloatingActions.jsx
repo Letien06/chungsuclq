@@ -23,11 +23,11 @@ export const FloatingActions = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const supportHotline = siteInfo?.supportHotline || '';
+  const supportHotline = String(siteInfo?.supportHotline || '').trim();
   const zaloDigits = supportHotline.replace(/\D/g, '');
-  const zaloUrl = siteInfo?.zaloUrl && siteInfo.zaloUrl !== 'https://zalo.me'
-    ? siteInfo.zaloUrl
-    : (zaloDigits.length >= 9 ? `https://zalo.me/${zaloDigits}` : 'https://zalo.me');
+  const rawZaloUrl = String(siteInfo?.zaloUrl || '').trim();
+  const safeCustomZaloUrl = /^https?:\/\//i.test(rawZaloUrl) && rawZaloUrl !== 'https://zalo.me' ? rawZaloUrl : '';
+  const zaloUrl = safeCustomZaloUrl || (zaloDigits.length >= 9 ? `https://zalo.me/${zaloDigits}` : 'https://zalo.me');
 
   return (
     <div className={styles.container}>

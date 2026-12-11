@@ -67,24 +67,23 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
     const unitPrice = customTickets ? Math.ceil(basePrice * ticketsPerCode / MIN_TICKETS) : basePrice;
     const unitBi = customTickets ? ticketsPerCode : Number(pkg.totalBi ?? pkg.bi);
     const unitAccounts = customTickets ? Math.ceil(unitBi / (configuredBiPerAcc || 38)) : Number(pkg.accRequired);
-    if (pkg.price === null || !Number.isSafeInteger(basePrice) || basePrice < 0
+    if (pkg.price === null || !Number.isSafeInteger(basePrice) || basePrice <= 0
       || (customTickets && !Number.isSafeInteger(basePrice * ticketsPerCode))
-      || !Number.isSafeInteger(unitPrice) || unitPrice < 0
+      || !Number.isSafeInteger(unitPrice) || unitPrice <= 0
       || !Number.isSafeInteger(unitBi) || unitBi <= 0 || !Number.isSafeInteger(unitBi * quantity)
       || !Number.isSafeInteger(unitAccounts) || unitAccounts < 1 || !Number.isSafeInteger(unitAccounts * quantity)) {
       fail('Cấu hình gói chưa hợp lệ, liên hệ quản trị viên.', 409);
     }
     const amount = unitPrice * quantity;
-    if (!Number.isSafeInteger(amount)) fail('Tổng tiền vượt giới hạn.');
+    if (!Number.isSafeInteger(amount) || amount <= 0) fail('Tổng tiền vượt giới hạn.');
     const needsTransfer = paymentMethod === 'sepay';
-    if (needsTransfer && amount === 0) fail('Hãy chọn đặt gói miễn phí từ trang dịch vụ.');
     let balanceAfter = null;
     if (paymentMethod === 'balance') {
       const balance = await tx.get(balanceRef);
       const current = Number(balance.exists ? balance.data().balance || 0 : 0);
       if (!Number.isSafeInteger(current) || current < amount) fail('Số dư không đủ. Hãy chọn chuyển khoản SePay.', 402);
       balanceAfter = current - amount;
-      if (amount > 0) tx.set(balanceRef, { balance: balanceAfter, email: user.email || null, updatedAt: new Date().toISOString() }, { merge: true });
+      tx.set(balanceRef, { balance: balanceAfter, email: user.email || null, updatedAt: new Date().toISOString() }, { merge: true });
     }
     const biPerAcc = configuredBiPerAcc > 0 ? configuredBiPerAcc : Math.ceil(unitBi / unitAccounts);
     const order = {
@@ -95,7 +94,7 @@ async function createOrder(db, user, input, timestamp, paymentConfig = getPaymen
       userEmail: user.email || null, customerName: String(user.name || user.email || 'Khách hàng').slice(0, 80),
       accRequired: unitAccounts * quantity, biPerAcc,
       biTarget: unitBi * quantity, biDone: 0, retryCount: 0,
-      paymentMethod: amount === 0 ? 'free' : paymentMethod,
+      paymentMethod,
       paymentStatus: needsTransfer ? 'unpaid' : 'paid',
       payment: needsTransfer ? paymentInstructions(orderRef.id, amount, paymentConfig) : null,
       fulfillmentMode: mode,

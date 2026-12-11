@@ -74,16 +74,23 @@ router.put('/', async (req, res) => {
   try {
     const packages = req.body;
 
-    if (!packages || typeof packages !== 'object') {
+    if (!packages || typeof packages !== 'object' || Array.isArray(packages)) {
       return res.status(400).json({ error: 'Invalid settings format' });
     }
 
     // Validate each package
     for (const [id, pkg] of Object.entries(packages)) {
-      if (!pkg.name || !pkg.accRequired || !pkg.biPerAcc) {
+      if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || !pkg.name || !pkg.accRequired || !pkg.biPerAcc) {
         return res.status(400).json({
           error: `Invalid package ${id}: requires name, accRequired, biPerAcc`,
         });
+      }
+      if (id === '25_bi_le' || id === 'test_the_lsr') {
+        pkg.enabled = false;
+      }
+      pkg.price = Number(pkg.price) >= 0 ? Math.trunc(Number(pkg.price)) : 0;
+      if (pkg.enabled !== false && (!Number.isSafeInteger(pkg.price) || pkg.price <= 0)) {
+        return res.status(400).json({ error: `Gói "${pkg.name}" đang bật phải có giá bán lớn hơn 0đ.` });
       }
       // Ensure totalBi is calculated
       pkg.biPerAcc = parseInt(pkg.biPerAcc) || 38;

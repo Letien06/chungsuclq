@@ -5,7 +5,6 @@ import styles from './FriendCodeInput.module.css';
 
 export const FriendCodeInput = () => {
   const {
-    currentPackage,
     friendCode,
     setFriendCode,
     isBulk,
@@ -13,11 +12,11 @@ export const FriendCodeInput = () => {
     bulkCodesText,
     setBulkCodesText,
     parsedBulkCodes,
+    duplicateBulkCodes,
+    invalidBulkCodes,
     openModal,
     addToast
   } = useApp();
-
-  const isLsrTest = currentPackage?.id === 'test_the_lsr';
 
   const handlePaste = async () => {
     try {
@@ -41,7 +40,7 @@ export const FriendCodeInput = () => {
         <div className={styles.titleBox}>
           <span className={styles.stepNumber}>2.</span>
           <h2 className={styles.sectionTitle}>
-            {isLsrTest ? 'MÃ QUÀ TẶNG THẺ LSR' : 'MÃ MỜI (FRIEND CODE)'}
+            MÃ MỜI (FRIEND CODE)
           </h2>
           <span className={styles.requiredStar}>*</span>
         </div>
@@ -67,11 +66,7 @@ export const FriendCodeInput = () => {
           <input
             type="text"
             className={styles.inputField}
-            placeholder={
-              isLsrTest
-                ? "Nhập mã 10 ký tự (ví dụ: --AB12CD34EF--)..."
-                : "Nhập mã 10 ký tự (ví dụ: [[AB12CD34EF]])..."
-            }
+            placeholder="Nhập mã 10 ký tự (ví dụ: [[AB12CD34EF]])..."
             value={friendCode}
             onChange={(e) => setFriendCode(e.target.value)}
           />
@@ -118,6 +113,21 @@ export const FriendCodeInput = () => {
             value={bulkCodesText}
             onChange={(e) => setBulkCodesText(e.target.value)}
           />
+
+          {(invalidBulkCodes.length > 0 || duplicateBulkCodes.length > 0) && (
+            <div className={styles.bulkAlerts}>
+              {invalidBulkCodes.length > 0 && (
+                <p className={styles.bulkErrorText}>
+                  Có {invalidBulkCodes.length} dòng chưa đúng định dạng 10 ký tự chữ/số ({invalidBulkCodes.slice(0, 3).join(', ')}{invalidBulkCodes.length > 3 ? '…' : ''}).
+                </p>
+              )}
+              {duplicateBulkCodes.length > 0 && (
+                <p className={styles.bulkWarnText}>
+                  Đã tự động lọc {duplicateBulkCodes.length} mã bị trùng để tránh đặt đơn trùng.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className={styles.bulkFooter}>
             <button

@@ -1,4 +1,5 @@
 const RETIRED_PACKAGE_ID = '25_bi_le';
+const RETIRED_PACKAGE_IDS = new Set([RETIRED_PACKAGE_ID, 'test_the_lsr']);
 const TICKET_PACKAGE_ID = 've_nhay';
 const MIN_TICKETS = 1000;
 const MAX_TICKETS = 38000;
@@ -10,10 +11,13 @@ const MODK8_FIXED_PACKAGES = new Map([
 ]);
 
 function alignPackage(id, pkg) {
-  if (id === RETIRED_PACKAGE_ID) return { ...pkg, enabled: false };
+  if (RETIRED_PACKAGE_IDS.has(id)) return { ...pkg, enabled: false };
   const fixed = MODK8_FIXED_PACKAGES.get(id);
   if (!fixed) return pkg;
-  return { ...pkg, name: fixed.name, totalBi: fixed.tickets, bi: fixed.tickets };
+  const description = typeof pkg?.description === 'string' && fixed.tickets === 340
+    ? pkg.description.replace(/\b342\s+vé nhảy\b/gi, '340 vé nhảy')
+    : pkg?.description;
+  return { ...pkg, name: fixed.name, totalBi: fixed.tickets, bi: fixed.tickets, ...(description !== undefined && { description }) };
 }
 
 function usesModk8Fallback(order) {
@@ -21,8 +25,8 @@ function usesModk8Fallback(order) {
 }
 
 function isPackageForSale(id, pkg) {
-  if (!pkg || id === RETIRED_PACKAGE_ID || pkg.enabled === false) return false;
-  return id !== TICKET_PACKAGE_ID || (pkg.enabled === true && Number.isSafeInteger(pkg.price) && pkg.price > 0);
+  if (!pkg || RETIRED_PACKAGE_IDS.has(id) || pkg.enabled === false) return false;
+  return Number.isSafeInteger(pkg.price) && pkg.price > 0 && (id !== TICKET_PACKAGE_ID || pkg.enabled === true);
 }
 
 function publicPackages(catalogue) {

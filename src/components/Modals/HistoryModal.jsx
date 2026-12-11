@@ -6,7 +6,7 @@ import styles from './HistoryModal.module.css';
 const processingStatuses = ['queued', 'processing', 'partial', 'awaiting_stock', 'awaiting_provider', 'provider_processing', 'stopping', 'provider_stopping'];
 
 export const HistoryModal = () => {
-  const { activeModal, closeModal, orderHistory, openCheckout, addToast } = useApp();
+  const { activeModal, closeModal, openModal, user, orderHistory, openCheckout, addToast } = useApp();
   const [filter, setFilter] = useState('all'); // 'all' | 'processing' | 'completed'
   const [copiedId, setCopiedId] = useState(null);
 
@@ -74,7 +74,19 @@ export const HistoryModal = () => {
 
         {/* Orders List */}
         <div className={styles.ordersList}>
-          {filteredOrders.length === 0 ? (
+          {!user?.uid ? (
+            <div className={styles.emptyState}>
+              <AlertCircle size={36} className={styles.emptyIcon} />
+              <p>Vui lòng đăng nhập Google để xem lịch sử đơn hàng của bạn.</p>
+              <button
+                type="button"
+                className={styles.loginPromptBtn}
+                onClick={() => openModal('login')}
+              >
+                Đăng nhập Google
+              </button>
+            </div>
+          ) : filteredOrders.length === 0 ? (
             <div className={styles.emptyState}>
               <AlertCircle size={36} className={styles.emptyIcon} />
               <p>Chưa có đơn hàng nào trong mục này</p>

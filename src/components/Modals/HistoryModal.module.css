@@ -134,6 +134,20 @@
   color: #475569;
 }
 
+.loginPromptBtn {
+  margin-top: 4px;
+  padding: 9px 18px;
+  border-radius: var(--radius-md);
+  background: var(--gradient-primary);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.loginPromptBtn:hover {
+  filter: brightness(1.08);
+}
+
 .orderCard {
   background: #0d1422;
   border: 1px solid #1f2d45;

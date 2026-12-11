@@ -45,6 +45,7 @@ try {
 
 // Create Express app
 const app = express();
+app.set('trust proxy', 1);
 
 // Keep the public contract deliberately narrow so future fields added to the
 // admin site_info document cannot accidentally expose private data.
@@ -54,7 +55,9 @@ const PUBLIC_SITE_INFO_KEYS = [
   'pageTitle',
 ];
 const toPublicSiteInfo = (value) => PUBLIC_SITE_INFO_KEYS.reduce((result, key) => {
-  if (value && value[key] !== undefined) result[key] = value[key];
+  if (value && value[key] !== undefined) {
+    result[key] = typeof value[key] === 'string' ? value[key].trim() : value[key];
+  }
   return result;
 }, {});
 const PUBLIC_PAYMENT_INFO_KEYS = [
@@ -75,6 +78,8 @@ const configuredOrigins = String(process.env.CORS_ORIGIN || '')
   .filter(Boolean);
 const allowedOrigins = new Set([
   ...configuredOrigins,
+  'https://chungsuclienquan.xyz',
+  'https://www.chungsuclienquan.xyz',
   'https://www.tiencoder.tech',
   'https://tiencoder.tech',
   'https://chungsuclq-kappa.vercel.app',
@@ -91,8 +96,8 @@ app.use(cors({
 }));
 // Mount before JSON parsing so the SePay signature is checked against the original bytes.
 app.use('/api/payments', require('./routes/payments'));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '200kb' }));
+app.use(express.urlencoded({ extended: true, limit: '200kb' }));
 
 // Request logging
 app.use((req, res, next) => {
@@ -142,7 +147,7 @@ app.get('/api/packages', requireCatalogue, async (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ packages, orderingPaused: mode === PAUSED });
   } catch (error) {
     console.error('[API] Get public packages error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Không thể tải danh sách gói dịch vụ.' });
   }
 });
 
@@ -155,7 +160,7 @@ app.get('/api/site-info', async (_req, res) => {
     res.json({ siteInfo: toPublicSiteInfo(doc.exists ? doc.data() : config.defaultSiteInfo) });
   } catch (error) {
     console.error('[API] Get public site info error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Không thể tải thông tin cấu hình trang.' });
   }
 });
 
@@ -168,7 +173,7 @@ app.get('/api/payment-info', async (_req, res) => {
     res.json({ paymentInfo: doc.exists ? toPublicPaymentInfo(doc.data()) : null });
   } catch (error) {
     console.error('[API] Get public payment info error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Không thể tải thông tin thanh toán.' });
   }
 });
 
@@ -189,7 +194,8 @@ app.get('/api/account/balance', requireFirebaseUser, async (req, res) => {
       .collection('user_balances').doc(req.user.uid).get();
     res.set('Cache-Control', 'no-store').json({ balance: Number(snap.exists ? snap.data().balance || 0 : 0) });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('[API] Get account balance error:', error);
+    res.status(500).json({ error: 'Không thể tải số dư tài khoản.' });
   }
 });
 

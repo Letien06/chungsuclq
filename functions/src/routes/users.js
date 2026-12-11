@@ -50,8 +50,8 @@ router.patch('/:uid', async (req, res) => {
     }
     const hasBalanceDelta = req.body.balanceDelta !== undefined;
     const balanceDelta = Number(req.body.balanceDelta);
-    if (hasBalanceDelta && (!Number.isFinite(balanceDelta) || balanceDelta === 0 || Math.abs(balanceDelta) > 1000000000)) {
-      return res.status(400).json({ error: 'Số tiền cộng/trừ không hợp lệ.' });
+    if (hasBalanceDelta && (!Number.isSafeInteger(balanceDelta) || balanceDelta === 0 || Math.abs(balanceDelta) > 1000000000)) {
+      return res.status(400).json({ error: 'Số tiền cộng/trừ không hợp lệ (phải là số nguyên).' });
     }
     if (!Object.keys(changes).length && !hasBalanceDelta) return res.status(400).json({ error: 'Không có thay đổi hợp lệ.' });
 
@@ -61,7 +61,8 @@ router.patch('/:uid', async (req, res) => {
     if (hasBalanceDelta) {
       balance = await getFirestore().runTransaction(async (transaction) => {
         const snap = await transaction.get(balanceRef);
-        const nextBalance = Math.max(0, Number(snap.exists ? snap.data().balance || 0 : 0) + balanceDelta);
+        const currentBalance = Math.trunc(Number(snap.exists ? snap.data().balance || 0 : 0));
+        const nextBalance = Math.max(0, currentBalance + balanceDelta);
         transaction.set(balanceRef, { balance: nextBalance, updatedAt: new Date().toISOString(), email: user.email || null }, { merge: true });
         return nextBalance;
       });

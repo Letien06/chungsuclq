@@ -7,6 +7,9 @@ export const PackageCard = ({ pkg, isSelected, onSelect }) => {
   const customTickets = pkg.id === TICKET_PACKAGE_ID;
   const price = pkg.price.toLocaleString('vi-VN');
   const tickets = (customTickets ? MIN_TICKETS : pkg.bi).toLocaleString('vi-VN');
+  const progress = Number.isFinite(Number(pkg.progress))
+    ? Math.max(0, Math.min(100, Number(pkg.progress)))
+    : 100;
   return (
     <button
       type="button"
@@ -38,7 +41,7 @@ export const PackageCard = ({ pkg, isSelected, onSelect }) => {
         <div className={styles.progressContainer}>
           <div
             className={styles.progressBar}
-            style={{ width: `${pkg.progress}%` }}
+            style={{ width: `${progress}%` }}
           />
         </div>
         {pkg.isPriority && (

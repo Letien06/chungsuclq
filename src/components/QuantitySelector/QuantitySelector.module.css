@@ -216,6 +216,12 @@
   margin-top: 8px;
 }
 
+.errorNote {
+  font-size: 12px;
+  color: #f87171;
+  margin-top: 6px;
+}
+
 @media (max-width: 600px) {
   .container {
     gap: 12px;

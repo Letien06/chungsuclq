@@ -69,21 +69,32 @@ router.put('/payment-info', async (req, res) => {
 router.put('/site-info', async (req, res) => {
   try {
     const siteInfo = req.body;
-    if (!siteInfo || typeof siteInfo !== 'object') {
+    if (!siteInfo || typeof siteInfo !== 'object' || Array.isArray(siteInfo)) {
       return res.status(400).json({ error: 'Invalid siteInfo format' });
     }
 
-    const db = getFirestore();
-    await db.collection('settings').doc('site_info').set(siteInfo, { merge: true });
+    const allowedKeys = Object.keys(config.defaultSiteInfo);
+    const normalized = {};
+    for (const key of allowedKeys) {
+      if (Object.hasOwn(siteInfo, key)) {
+        normalized[key] = String(siteInfo[key] ?? '').trim().slice(0, 300);
+      }
+    }
+    if (normalized.zaloUrl && !/^https?:\/\//i.test(normalized.zaloUrl)) {
+      return res.status(400).json({ error: 'Đường dẫn Zalo phải bắt đầu bằng http:// hoặc https://.' });
+    }
 
-    console.log('[API] Site info updated:', JSON.stringify(siteInfo));
+    const db = getFirestore();
+    await db.collection('settings').doc('site_info').set(normalized, { merge: true });
+
+    console.log('[API] Site info updated:', JSON.stringify(normalized));
     res.json({
       success: true,
-      siteInfo,
+      siteInfo: normalized,
     });
   } catch (error) {
     console.error('[API] Update site-info error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Không thể lưu thông tin cấu hình trang.' });
   }
 });
 
@@ -95,7 +106,7 @@ router.put('/', async (req, res) => {
   try {
     const packages = req.body;
 
-    if (!packages || typeof packages !== 'object') {
+    if (!packages || typeof packages !== 'object' || Array.isArray(packages)) {
       return res.status(400).json({ error: 'Invalid settings format' });
     }
 
@@ -107,8 +118,8 @@ router.put('/', async (req, res) => {
         });
       }
       pkg.id = id;
-      pkg.price = Number(pkg.price) >= 0 ? Number(pkg.price) : 0;
-      pkg.memberPrice = Number(pkg.memberPrice) >= 0 ? Number(pkg.memberPrice) : 0;
+      pkg.price = Number(pkg.price) >= 0 ? Math.trunc(Number(pkg.price)) : 0;
+      pkg.memberPrice = Number(pkg.memberPrice) >= 0 ? Math.trunc(Number(pkg.memberPrice)) : 0;
       pkg.accRequired = parseInt(pkg.accRequired) || 1;
       pkg.biPerAcc = parseInt(pkg.biPerAcc) || 38;
       pkg.totalBi = parseInt(pkg.totalBi) || (pkg.accRequired * pkg.biPerAcc);
@@ -116,7 +127,11 @@ router.put('/', async (req, res) => {
       if (id === TICKET_PACKAGE_ID && pkg.enabled === true && (!Number.isSafeInteger(pkg.price) || pkg.price <= 0)) {
         return res.status(400).json({ error: 'Nhập giá bán mỗi 1.000 vé trước khi bật gói Vé Nhảy.' });
       }
-      packages[id] = alignPackage(id, pkg);
+      const aligned = alignPackage(id, pkg);
+      if (aligned.enabled !== false && (!Number.isSafeInteger(aligned.price) || aligned.price <= 0)) {
+        return res.status(400).json({ error: `Gói "${aligned.name}" đang bật phải có giá bán lớn hơn 0đ.` });
+      }
+      packages[id] = aligned;
     }
 
     const db = getFirestore();

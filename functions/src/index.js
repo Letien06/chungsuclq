@@ -30,7 +30,9 @@ const PUBLIC_SITE_INFO_KEYS = [
   'pageTitle',
 ];
 const toPublicSiteInfo = (value) => PUBLIC_SITE_INFO_KEYS.reduce((result, key) => {
-  if (value && value[key] !== undefined) result[key] = value[key];
+  if (value && value[key] !== undefined) {
+    result[key] = typeof value[key] === 'string' ? value[key].trim() : value[key];
+  }
   return result;
 }, {});
 const PUBLIC_PAYMENT_INFO_KEYS = [
@@ -43,9 +45,28 @@ const toPublicPaymentInfo = (value) => PUBLIC_PAYMENT_INFO_KEYS.reduce((result, 
 }, {});
 
 // Middleware
-app.use(cors({ origin: true }));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.set('trust proxy', 1);
+const configuredOrigins = String(process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const allowedOrigins = new Set([
+  ...configuredOrigins,
+  'https://chungsuclienquan.xyz',
+  'https://www.chungsuclienquan.xyz',
+  'https://www.tiencoder.tech',
+  'https://tiencoder.tech',
+  'https://chungsuclq-kappa.vercel.app',
+]);
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    return callback(null, false);
+  },
+  credentials: true,
+}));
+app.use(express.json({ limit: '200kb' }));
+app.use(express.urlencoded({ extended: true, limit: '200kb' }));
 
 // Admin routes require a verified Firebase ID token from the Google allowlist.
 const adminAuth = requireAdminGoogleUser(config);
@@ -62,7 +83,8 @@ app.get('/api/packages', async (_req, res) => {
     const doc = await getFirestore().collection('settings').doc('packages').get();
     const packages = doc.exists ? doc.data() : config.defaultPackages;
     const available = Object.entries(packages).filter(([id, pkg]) =>
-      id !== '25_bi_le' && id !== 've_nhay' && pkg?.enabled !== false);
+      id !== '25_bi_le' && id !== 'test_the_lsr' && id !== 've_nhay' && pkg?.enabled !== false
+      && Number.isSafeInteger(Number(pkg?.price)) && Number(pkg?.price) > 0);
     res.json({ packages: Object.fromEntries(available) });
   } catch (error) {
     console.error('[API] Get public packages error:', error);

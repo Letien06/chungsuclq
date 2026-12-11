@@ -27,8 +27,8 @@ const createPackageId = (packages) => {
 const createDefaultPackage = (id) => ({
   id,
   name: 'Gói dịch vụ mới',
-  price: 0,
-  memberPrice: 0,
+  price: 10000,
+  memberPrice: 10000,
   accRequired: 1,
   biPerAcc: 38,
   totalBi: 38,
@@ -92,13 +92,13 @@ export function AdminPage() {
   const [editedSiteInfo, setEditedSiteInfo] = useState({
     brandPrimary: 'CHUNGSUC',
     brandAccent: 'LIENQUAN',
-    brandDomain: '.COM',
+    brandDomain: '.XYZ',
     brandSubtitle: 'SỰ KIỆN CHUNG SỨC • UY TÍN • SIÊU TỐC',
-    footerTitle: 'CHUNGSUCLIENQUAN.COM',
+    footerTitle: 'CHUNGSUCLIENQUAN.XYZ',
     footerSubtitle: 'Hệ Thống Cày Tự Động Siêu Tốc',
-    pageTitle: 'CHUNGSUCLIENQUAN.COM - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
-    zaloUrl: 'https://zalo.me',
-    supportHotline: '0988.776.655',
+    pageTitle: 'CHUNGSUCLIENQUAN.XYZ - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
+    zaloUrl: '',
+    supportHotline: '',
   });
   const [editedPaymentInfo, setEditedPaymentInfo] = useState({
     ...BANK_PAYMENT_INFO,
@@ -352,7 +352,10 @@ export function AdminPage() {
 
   const handleAdjustUserBalance = async (user) => {
     const amount = Number(balanceInputs[user.uid]);
-    if (!Number.isFinite(amount) || amount === 0) return;
+    if (!Number.isSafeInteger(amount) || amount === 0) {
+      alert('Số tiền cộng/trừ phải là số nguyên khác 0.');
+      return;
+    }
     setUsersLoading(true);
     try {
       const result = await api.updateAdminUser(user.uid, { balanceDelta: amount });
@@ -465,6 +468,13 @@ export function AdminPage() {
     const ticketPackage = packagesToSave[TICKET_PACKAGE_ID];
     if (ticketPackage?.enabled && (!Number.isSafeInteger(ticketPackage.price) || ticketPackage.price <= 0)) {
       alert('Nhập giá bán mỗi 1.000 vé trước khi bật gói Vé Nhảy.');
+      return;
+    }
+    const invalidEnabledPackage = Object.values(packagesToSave).find(
+      (pkg) => pkg.enabled !== false && (!Number.isSafeInteger(pkg.price) || pkg.price <= 0)
+    );
+    if (invalidEnabledPackage) {
+      alert(`Gói "${invalidEnabledPackage.name}" đang bật phải có giá bán lớn hơn 0đ.`);
       return;
     }
     setLoading(true);
@@ -1072,7 +1082,7 @@ export function AdminPage() {
                   <div style={{ fontSize: 20, fontWeight: 900, fontFamily: 'Times New Roman, serif', letterSpacing: '0.5px' }}>
                     <span style={{ color: '#ffffff' }}>{editedSiteInfo.brandPrimary || 'CHUNGSUC'}</span>
                     <span style={{ color: '#ff6600' }}>{editedSiteInfo.brandAccent || 'LIENQUAN'}</span>
-                    <span style={{ color: '#ff6600' }}>{editedSiteInfo.brandDomain || '.COM'}</span>
+                    <span style={{ color: '#ff6600' }}>{editedSiteInfo.brandDomain || '.XYZ'}</span>
                   </div>
                   <div style={{ fontSize: 11, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 2 }}>
                     {editedSiteInfo.brandSubtitle || 'SỰ KIỆN CHUNG SỨC • UY TÍN • SIÊU TỐC'}
@@ -1143,7 +1153,7 @@ export function AdminPage() {
                   className={styles.loginInput}
                   value={editedSiteInfo.pageTitle || ''}
                   onChange={(e) => setEditedSiteInfo((prev) => ({ ...prev, pageTitle: e.target.value }))}
-                  placeholder="VD: CHUNGSUCLIENQUAN.COM - Dịch Vụ Cày Chung Sức"
+                  placeholder="VD: CHUNGSUCLIENQUAN.XYZ - Dịch Vụ Cày Chung Sức"
                   style={{ maxWidth: '100%' }}
                 />
                 <span style={{ fontSize: 12, color: '#9ca3af' }}>Tên hiển thị trên tab Chrome và kết quả chia sẻ trang.</span>
@@ -1174,7 +1184,7 @@ export function AdminPage() {
                     className={styles.loginInput}
                     value={editedSiteInfo.footerTitle || ''}
                     onChange={(e) => setEditedSiteInfo((prev) => ({ ...prev, footerTitle: e.target.value }))}
-                    placeholder="VD: CHUNGSUCLIENQUAN.COM"
+                    placeholder="VD: CHUNGSUCLIENQUAN.XYZ"
                     style={{ maxWidth: '100%' }}
                   />
                 </div>

@@ -26,7 +26,16 @@ export const QuantitySelector = ({ compact = false }) => {
           aria-invalid={!validTicketCount}
           aria-describedby="tickets-range"
         />
-        <p id="tickets-range" className={styles.bulkNote}>Từ 1.000 đến 38.000 vé mỗi mã mời.</p>
+        <p id="tickets-range" className={validTicketCount ? styles.bulkNote : styles.errorNote}>
+          {validTicketCount
+            ? 'Từ 1.000 đến 38.000 vé mỗi mã mời.'
+            : 'Vui lòng nhập số nguyên từ 1.000 đến 38.000 vé.'}
+        </p>
+        {isBulk && (
+          <p className={styles.bulkNote}>
+            ℹ️ Đang bật Mua Số Lượng Lớn: số vé trên áp dụng cho từng mã mời hợp lệ.
+          </p>
+        )}
       </section>
     );
   }
@@ -61,7 +70,7 @@ export const QuantitySelector = ({ compact = false }) => {
   return (
     <section className={`${styles.section} ${compact ? styles.compact : ''}`}>
       <div className={styles.sectionTitleBox}>
-        <span className={styles.stepNumber}>2.</span>
+        <span className={styles.stepNumber}>3.</span>
         <h2 className={styles.sectionTitle}>SỐ LƯỢNG (GÓI)</h2>
         <span className={styles.requiredStar}>*</span>
       </div>
@@ -136,7 +145,7 @@ export const QuantitySelector = ({ compact = false }) => {
 
       {isBulk && (
         <p className={styles.bulkNote}>
-          ℹ️ Ở chế độ Mua Số Lượng Lớn, số lượng gói sẽ được tự động tính theo số dòng Friend Code bạn nhập bên dưới.
+          ℹ️ Ở chế độ Mua Số Lượng Lớn, số lượng gói sẽ được tự động tính theo số mã mời hợp lệ bạn nhập ở mục Mã Mời.
         </p>
       )}
     </section>

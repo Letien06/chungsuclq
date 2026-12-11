@@ -28,16 +28,10 @@ const config = {
   // Package definitions
   // Admin can change these via settings API
   defaultPackages: {
-    test_the_lsr: {
-      id: 'test_the_lsr',
-      name: 'QVTool Chung Sức Test',
-      accRequired: 1,
-      biPerAcc: 38,
-      totalBi: 38,
-    },
     ruong_ss: {
       id: 'ruong_ss',
       name: 'Rương SS',
+      price: 30000,
       accRequired: 5,
       biPerAcc: 38,
       totalBi: 190,
@@ -45,9 +39,10 @@ const config = {
     full_ruong: {
       id: 'full_ruong',
       name: 'Full 3 Rương',
+      price: 50000,
       accRequired: 9,
       biPerAcc: 38,
-      totalBi: 342,
+      totalBi: 340,
     },
   },
 
@@ -56,21 +51,21 @@ const config = {
   defaultSiteInfo: {
     brandPrimary: 'CHUNGSUC',
     brandAccent: 'LIENQUAN',
-    brandDomain: '.COM',
+    brandDomain: '.XYZ',
     brandSubtitle: 'SỰ KIỆN CHUNG SỨC • UY TÍN • SIÊU TỐC',
-    footerTitle: 'CHUNGSUCLIENQUAN.COM',
+    footerTitle: 'CHUNGSUCLIENQUAN.XYZ',
     footerSubtitle: 'Hệ Thống Cày Tự Động Siêu Tốc',
-    pageTitle: 'CHUNGSUCLIENQUAN.COM - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
-    zaloUrl: 'https://zalo.me',
-    supportHotline: '0988.776.655',
+    pageTitle: 'CHUNGSUCLIENQUAN.XYZ - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
+    zaloUrl: '',
+    supportHotline: '',
   },
 
   // Admin
   defaultPaymentInfo: {
     bankCode: 'MB',
     bankName: 'MB BANK (Ngân hàng Quân Đội)',
-    accountNumber: '999988886666',
-    accountName: 'NGUYEN VAN CHUNG SUC',
+    accountNumber: '',
+    accountName: '',
     transferPrefix: 'UNGHO',
   },
   // Never fall back to a published/default password in production.

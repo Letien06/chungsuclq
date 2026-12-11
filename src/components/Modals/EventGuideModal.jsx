@@ -52,7 +52,7 @@ export const EventGuideModal = () => {
             <div className={styles.stepNumber}>4</div>
             <div className={styles.stepContent}>
               <h4>Dán Vào Website & Đặt Hàng</h4>
-              <p>Quay lại website, dán mã mời vào ô <strong>"3. MÃ MỜI (FRIEND CODE)"</strong> và bấm Thanh Toán để hệ thống cày tự động!</p>
+              <p>Quay lại website, dán mã mời vào ô <strong>"2. MÃ MỜI (FRIEND CODE)"</strong> và bấm Thanh Toán để hệ thống cày tự động!</p>
             </div>
           </div>
         </div>

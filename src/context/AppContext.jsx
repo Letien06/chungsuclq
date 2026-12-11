@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { TICKET_PACKAGE_ID, MIN_TICKETS, MAX_TICKETS } from '../data/packages';
 import * as api from '../services/api';
-import { signInWithGoogle, signOutUser, getCurrentUserIdToken } from '../services/firebaseAuth';
+import { auth, onAuthStateChanged, signInWithGoogle, signOutUser, getCurrentUserIdToken } from '../services/firebaseAuth';
 import confetti from 'canvas-confetti';
 import {
+  dedupeChungSucCodes,
   isValidChungSucCode,
   normalizeChungSucCode,
   normalizeChungSucCodesText,
@@ -75,7 +76,7 @@ export const AppProvider = ({ children }) => {
   });
 
   // 2. Order Form State
-  const [selectedPackageId, setSelectedPackageId] = useState('test_the_lsr');
+  const [selectedPackageId, setSelectedPackageId] = useState('ruong_skin_ss');
   const [quantity, setQuantity] = useState(1);
   const [ticketsPerCode, setTicketsPerCode] = useState(String(MIN_TICKETS));
   const [friendCode, setFriendCode] = useState('');
@@ -105,6 +106,34 @@ export const AppProvider = ({ children }) => {
   const balanceRevision = useRef(0);
   const userId = user?.uid;
   const viewingHistory = activeModal === 'history';
+
+  // Keep React user state aligned with Firebase Auth session changes.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!firebaseUser) {
+        setUser(null);
+        setCheckoutOrder(null);
+        return;
+      }
+      setUser((previous) => {
+        if (previous?.uid === firebaseUser.uid) return previous;
+        const savedProfile = readStoredJson('cslq_user_' + firebaseUser.uid, null);
+        const existingBalance = savedProfile && Number(savedProfile.balance) !== 250000
+          ? Number(savedProfile.balance || 0)
+          : 0;
+        return {
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || '',
+          username: (firebaseUser.email || '').split('@')[0],
+          displayName: firebaseUser.displayName || 'Gamer LQ',
+          avatar: firebaseUser.photoURL || 'https://cdn-icons-png.flaticon.com/512/3408/3408545.png',
+          balance: existingBalance,
+          isVip: false,
+        };
+      });
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Sync to localStorage
   useEffect(() => {
@@ -222,9 +251,13 @@ export const AppProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    const currentUid = user?.uid;
     try {
       await signOutUser();
     } catch { /* ignore */ }
+    if (currentUid) {
+      try { localStorage.removeItem('cslq_user_' + currentUid); } catch { /* ignore */ }
+    }
     setUser(null);
     setCheckoutOrder(null);
     submissionAttemptRef.current = null;
@@ -246,17 +279,17 @@ export const AppProvider = ({ children }) => {
   const [siteInfo, setSiteInfo] = useState({
     brandPrimary: 'CHUNGSUC',
     brandAccent: 'LIENQUAN',
-    brandDomain: '.COM',
+    brandDomain: '.XYZ',
     brandSubtitle: 'SỰ KIỆN CHUNG SỨC • UY TÍN • SIÊU TỐC',
-    footerTitle: 'CHUNGSUCLIENQUAN.COM',
+    footerTitle: 'CHUNGSUCLIENQUAN.XYZ',
     footerSubtitle: 'Hệ Thống Cày Tự Động Siêu Tốc',
-    pageTitle: 'CHUNGSUCLIENQUAN.COM - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
-    zaloUrl: 'https://zalo.me',
-    supportHotline: '0988.776.655',
+    pageTitle: 'CHUNGSUCLIENQUAN.XYZ - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc',
+    zaloUrl: '',
+    supportHotline: '',
   });
 
   useEffect(() => {
-    const fallbackTitle = `${siteInfo?.brandPrimary || 'CHUNGSUC'}${siteInfo?.brandAccent || 'LIENQUAN'}${siteInfo?.brandDomain || '.COM'} - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc`;
+    const fallbackTitle = `${siteInfo?.brandPrimary || 'CHUNGSUC'}${siteInfo?.brandAccent || 'LIENQUAN'}${siteInfo?.brandDomain || '.XYZ'} - Dịch Vụ Cày Chung Sức Liên Quân Tự Động Siêu Tốc`;
     document.title = String(siteInfo?.pageTitle || fallbackTitle).trim();
   }, [siteInfo]);
 
@@ -265,8 +298,8 @@ export const AppProvider = ({ children }) => {
       throw new Error('Invalid package catalogue');
     }
     const pkgList = Object.entries(data.packages)
-      .filter(([id, pkg]) => id !== '25_bi_le' && pkg && pkg.enabled !== false
-        && (id !== TICKET_PACKAGE_ID || Number(pkg.price) > 0))
+      .filter(([id, pkg]) => id !== '25_bi_le' && id !== 'test_the_lsr' && pkg && pkg.enabled !== false
+        && Number(pkg.price) > 0)
       .map(([id, pkg]) => ({ ...pkg, id, bi: Number(pkg.totalBi ?? pkg.bi ?? 0) }));
     setPackages(pkgList);
     setSelectedPackageId(previousId => pkgList.some(pkg => pkg.id === previousId) ? previousId : pkgList[0]?.id);
@@ -339,10 +372,13 @@ export const AppProvider = ({ children }) => {
   // Selected package object
   const currentPackage = packages.find((p) => p.id === selectedPackageId) || packages[0];
 
-  // Bulk codes count
+  // Bulk codes count (deduplicated so duplicate lines are never double-charged)
   const parsedBulkLines = parseChungSucCodes(bulkCodesText);
   const invalidBulkCodes = parsedBulkLines.filter((code) => !isValidChungSucCode(code));
-  const parsedBulkCodes = parsedBulkLines.filter(isValidChungSucCode);
+  const {
+    uniqueCodes: parsedBulkCodes,
+    duplicateCodes: duplicateBulkCodes,
+  } = dedupeChungSucCodes(parsedBulkLines.filter(isValidChungSucCode));
 
   // Price calculations
   const customTickets = currentPackage?.id === TICKET_PACKAGE_ID;
@@ -412,6 +448,15 @@ export const AppProvider = ({ children }) => {
     pollingRef.current.set(orderId, intervalId);
   }, [updateOrder]);
 
+  // Resume live polling for in-flight orders loaded after a page refresh.
+  useEffect(() => {
+    if (!userId) return;
+    orderHistory
+      .filter((order) => ['queued', 'processing'].includes(order.status))
+      .slice(0, 10)
+      .forEach((order) => startPolling(order.id));
+  }, [userId, orderHistory, startPolling]);
+
   /**
    * Submit Order - calls real Backend API
    */
@@ -448,15 +493,15 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    if (user && user.balance < totalPrice) {
-      addToast('Số dư không đủ', `Bạn còn thiếu ${(totalPrice - user.balance).toLocaleString('vi-VN')}đ.`, 'warning');
-      openModal('topup');
-      return;
-    }
-
     if (!user?.uid) {
       addToast('Yêu cầu đăng nhập', 'Vui lòng đăng nhập Google để đặt dịch vụ.', 'warning');
       openModal('login');
+      return;
+    }
+
+    if (user.balance < totalPrice) {
+      addToast('Số dư không đủ', `Bạn còn thiếu ${(totalPrice - user.balance).toLocaleString('vi-VN')}đ.`, 'warning');
+      openModal('topup');
       return;
     }
 
@@ -472,7 +517,7 @@ export const AppProvider = ({ children }) => {
       ruong_ss: 'ruong_skin_ss',
       full_ruong: 'full_3_ruong',
     };
-    const backendPackageId = legacyPackageMap[currentPackage.id] || currentPackage.id || 'test_the_lsr';
+    const backendPackageId = legacyPackageMap[currentPackage.id] || currentPackage.id;
 
     const orderQuantity = isBulk || customTickets ? 1 : quantity;
     const fingerprint = JSON.stringify([user.uid, backendPackageId, codesList, orderQuantity, customTickets ? ticketCount : null]);
@@ -484,6 +529,9 @@ export const AppProvider = ({ children }) => {
     }
     const submissionId = submissionAttemptRef.current.id;
 
+    const createdOrders = [];
+    const succeededCodes = new Set();
+
     try {
       if (!await getCurrentUserIdToken()) {
         setUser(null);
@@ -492,7 +540,6 @@ export const AppProvider = ({ children }) => {
         return;
       }
 
-      const createdOrders = [];
       for (const [index, code] of codesList.entries()) {
         const result = await api.createOrder({
           chungSucCode: code,
@@ -503,6 +550,7 @@ export const AppProvider = ({ children }) => {
         });
         const order = updateOrder(result);
         createdOrders.push(order);
+        succeededCodes.add(code);
         if (typeof result.balanceAfter === 'number') {
           balanceRevision.current++;
           setUser(prev => prev?.uid === user.uid
@@ -532,7 +580,20 @@ export const AppProvider = ({ children }) => {
       if (err.code === 'event_paused') setOrderingPaused(true);
       else if (err.code === 'event_package_unavailable') retryPackages();
       console.error('[Order] Submit error:', err);
-      addToast('Lỗi đặt hàng', err.message || 'Không thể kết nối server', 'error');
+
+      if (isBulk && createdOrders.length > 0) {
+        const remainingCodes = codesList.filter((code) => !succeededCodes.has(code));
+        setBulkCodesText(remainingCodes.join('\n'));
+        submissionAttemptRef.current = null;
+        await refreshBalance().catch(() => {});
+        addToast(
+          `Đã tạo ${createdOrders.length}/${codesList.length} đơn`,
+          `Các mã thành công đã được tự gỡ khỏi ô nhập. Lỗi ở mã tiếp theo: ${err.message || 'Không thể kết nối server'}`,
+          'warning'
+        );
+      } else {
+        addToast('Lỗi đặt hàng', err.message || 'Không thể kết nối server', 'error');
+      }
     } finally {
       submittingOrderRef.current = false;
       setIsSubmitting(false);
@@ -569,6 +630,7 @@ export const AppProvider = ({ children }) => {
           normalizeChungSucCodesText(typeof value === 'function' ? value(previous) : value)
         ),
         parsedBulkCodes,
+        duplicateBulkCodes,
         invalidBulkCodes,
         note,
         setNote,
